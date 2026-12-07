@@ -3,16 +3,23 @@ const cors = require('cors');
 const { v4: uuidv4 } = require('uuid');
 const { COOKIE_NAME, AUTH_SERVICE, requireAdmin, requireAuth, parseCookies, verifySession } = require('./auth');
 const { init: initDb, prepare, exec: execDb, saveDb, markDirty } = require('./db');
-const { calculateSplits, buildNightsData, CATEGORIES } = require('./splitCalc');
+const { calculateSplits, buildNightsData, applySubgroupHeads, CATEGORIES } = require('./splitCalc');
 const { calculateSimplifiedDebts, nameToColor, nextColorForGroup, validateNote, validateNotePatch,
   validateStay, validateTravelPlan, validateList, validateListPatch, validateListItem, validateListItemPatch,
+  validateSubgroup,
   LIST_KINDS, TRAVEL_STATUSES } = require('@splitdumb/core');
 const multer = require('multer');
+const crypto = require('crypto');
 const path = require('path');
 const fs = require('fs');
 
 // Multer config for receipt uploads
-const UPLOAD_DIR = path.join(__dirname, 'uploads');
+const UPLOAD_DIR = path.resolve(__dirname, 'uploads');
+const ALLOWED_UPLOAD_EXTS = new Set(['.jpg', '.jpeg', '.png', '.gif', '.webp', '.pdf']);
+const ALLOWED_UPLOAD_MIMES = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'application/pdf']);
+const MAX_ATTACHMENTS_PER_EXPENSE = 10;
+const MAX_ATTACHMENTS_PER_GROUP = 50;
+const MAX_EXPENSE_DESCRIPTION_LEN = 200;
 
 const storage = multer.diskStorage({
   // Created lazily so importing the app (e.g. in tests) never touches the disk.
@@ -21,24 +28,147 @@ const storage = multer.diskStorage({
     cb(null, UPLOAD_DIR);
   },
   filename: (req, file, cb) => {
-    const ext = path.extname(file.originalname);
-    cb(null, `${req.params.id}-${Date.now()}${ext}`);
+    const rawExt = path.extname(file.originalname || '').toLowerCase();
+    const safeExt = ALLOWED_UPLOAD_EXTS.has(rawExt) ? rawExt : '';
+    cb(null, `${uuidv4()}-${Date.now()}${safeExt}`);
   },
 });
 const upload = multer({
   storage,
   limits: { fileSize: 10 * 1024 * 1024 }, // 10MB
   fileFilter: (req, file, cb) => {
-    const allowed = /jpeg|jpg|png|gif|webp|pdf/;
-    const ext = path.extname(file.originalname).toLowerCase();
-    const mime = file.mimetype;
-    if (allowed.test(ext) || mime.startsWith('image/') || mime === 'application/pdf') {
+    const ext = path.extname(file.originalname || '').toLowerCase();
+    const mime = (file.mimetype || '').toLowerCase();
+    if (ALLOWED_UPLOAD_EXTS.has(ext) && ALLOWED_UPLOAD_MIMES.has(mime)) {
       cb(null, true);
     } else {
-      cb(new Error('Only images and PDFs allowed'));
+      const err = new Error('Only JPG, PNG, GIF, WebP images and PDFs are allowed');
+      err.code = 'INVALID_FILE_TYPE';
+      cb(err);
     }
   },
 });
+
+function matchesUploadMagicBytes(filePath, mimetype) {
+  let fd = null;
+  try {
+    fd = fs.openSync(filePath, 'r');
+    const buf = Buffer.alloc(12);
+    const bytesRead = fs.readSync(fd, buf, 0, 12, 0);
+    const mime = (mimetype || '').toLowerCase();
+    if (mime === 'image/jpeg') {
+      return bytesRead >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+    }
+    if (mime === 'image/png') {
+      return bytesRead >= 8 &&
+        buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47 &&
+        buf[4] === 0x0d && buf[5] === 0x0a && buf[6] === 0x1a && buf[7] === 0x0a;
+    }
+    if (mime === 'image/gif') {
+      if (bytesRead < 6) return false;
+      const head = buf.subarray(0, 6).toString('ascii');
+      return head === 'GIF87a' || head === 'GIF89a';
+    }
+    if (mime === 'image/webp') {
+      return bytesRead >= 12 &&
+        buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+        buf.subarray(8, 12).toString('ascii') === 'WEBP';
+    }
+    if (mime === 'application/pdf') {
+      return bytesRead >= 5 && buf.subarray(0, 5).toString('ascii') === '%PDF-';
+    }
+    return false;
+  } catch {
+    return false;
+  } finally {
+    if (fd !== null) {
+      try { fs.closeSync(fd); } catch {}
+    }
+  }
+}
+
+function getClientIp(req) {
+  const cfIp = req.headers['cf-connecting-ip'];
+  if (typeof cfIp === 'string' && cfIp.trim()) return cfIp.trim();
+  const xff = req.headers['x-forwarded-for'];
+  if (typeof xff === 'string' && xff.trim()) return xff.split(',')[0].trim();
+  return req.socket?.remoteAddress || 'unknown';
+}
+
+function createRateLimiter({ windowMs, max }) {
+  const buckets = new Map();
+  const MAX_KEYS = 5000;
+  function prune(now) {
+    if (buckets.size < MAX_KEYS) return;
+    for (const [k, stamps] of buckets) {
+      const fresh = stamps.filter(t => now - t < windowMs);
+      if (fresh.length === 0) buckets.delete(k);
+      else buckets.set(k, fresh);
+    }
+  }
+  return {
+    isLimited(key) {
+      if (process.env.RATE_LIMIT_DISABLED === '1') return false;
+      const now = Date.now();
+      const stamps = (buckets.get(key) || []).filter(t => now - t < windowMs);
+      if (stamps.length === 0) buckets.delete(key);
+      else buckets.set(key, stamps);
+      return stamps.length >= max;
+    },
+    hit(key) {
+      if (process.env.RATE_LIMIT_DISABLED === '1') return false;
+      const now = Date.now();
+      prune(now);
+      const stamps = (buckets.get(key) || []).filter(t => now - t < windowMs);
+      stamps.push(now);
+      buckets.set(key, stamps);
+      return stamps.length > max;
+    },
+    reset() {
+      buckets.clear();
+    },
+  };
+}
+
+const missingGroupLimiter = createRateLimiter({ windowMs: 5 * 60 * 1000, max: 30 });
+const uploadLimiter = createRateLimiter({ windowMs: 10 * 60 * 1000, max: 30 });
+
+async function isAdminRequest(req) {
+  const cookies = parseCookies(req.headers.cookie);
+  const token = cookies[COOKIE_NAME];
+  if (!token) return false;
+  const user = await verifySession(token);
+  return Boolean(user && user.role === 'admin');
+}
+
+async function requireActorOrAdmin(req, group) {
+  if (await isAdminRequest(req)) return { ok: true, isAdmin: true };
+  const { error } = requireActorMember(req, group);
+  if (error) return { ok: false, isAdmin: false, error: 'Group member or admin access required' };
+  return { ok: true, isAdmin: false };
+}
+
+function sanitizeGroup(group, { includePasscode = false } = {}) {
+  const { admin_token, passcode, ...rest } = group;
+  const result = { ...rest, has_passcode: Boolean(passcode) };
+  if (includePasscode) result.passcode = passcode ?? null;
+  return result;
+}
+
+function isInsideUploadDir(filePath) {
+  const resolved = path.resolve(filePath || '');
+  return resolved.startsWith(UPLOAD_DIR + path.sep);
+}
+
+function deleteAttachmentsForExpense(expenseId) {
+  const atts = allOnce('SELECT id, path FROM attachments WHERE expense_id = ?', expenseId);
+  for (const a of atts) {
+    if (a.path && isInsideUploadDir(a.path)) {
+      try { fs.unlinkSync(a.path); } catch {}
+    }
+  }
+  runOnce('DELETE FROM attachments WHERE expense_id = ?', expenseId);
+}
 
 // ---- One-shot statement helpers ----
 // prepare() allocates a new sql.js statement per call; free it when done so
@@ -108,27 +238,33 @@ function auditLog(req, action, entityType, entityId = null, changes = null) {
 }
 
 const app = express();
+app.disable('x-powered-by');
+const allowedCorsOrigins = process.env.CORS_ORIGIN
+  ? process.env.CORS_ORIGIN.split(',').map(s => s.trim()).filter(Boolean)
+  : [];
 app.use(cors({
-  origin: process.env.CORS_ORIGIN ? process.env.CORS_ORIGIN.split(',').map(s => s.trim()) : true,
+  origin: allowedCorsOrigins.length > 0 ? allowedCorsOrigins : false,
   credentials: true,
 }));
-app.use(express.json());
+app.use(express.json({ limit: '256kb' }));
 app.use(resolveActor);
 
-// Disable caching for all API responses
+// Disable caching and set baseline security headers for all API responses
 app.use((req, res, next) => {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
   res.setHeader('Pragma', 'no-cache');
   res.setHeader('Expires', '0');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'no-referrer');
   next();
 });
 
-// Helper: generate 6-char alphanumeric code
+// Helper: generate 6-char alphanumeric code using CSPRNG
 function generateCode() {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   let code = '';
   for (let i = 0; i < 6; i++) {
-    code += chars[Math.floor(Math.random() * chars.length)];
+    code += chars[crypto.randomInt(chars.length)];
   }
   return code;
 }
@@ -187,7 +323,8 @@ app.post('/api/v1/auth/logout', (req, res) => {
 // Admin: list all groups
 app.get('/api/v1/admin/groups', requireAdmin, (req, res) => {
   try {
-    const groups = prepare('SELECT g.*, (SELECT COUNT(*) FROM members WHERE group_id = g.id) as member_count, (SELECT COUNT(*) FROM expenses WHERE group_id = g.id) as expense_count FROM groups g ORDER BY g.created_at DESC').all();
+    const groups = allOnce('SELECT g.*, (SELECT COUNT(*) FROM members WHERE group_id = g.id) as member_count, (SELECT COUNT(*) FROM expenses WHERE group_id = g.id) as expense_count FROM groups g ORDER BY g.created_at DESC')
+      .map(g => sanitizeGroup(g));
     res.json(groups);
   } catch (err) {
     console.error(err);
@@ -232,11 +369,9 @@ app.post('/api/v1/groups', requireAdmin, (req, res) => {
   try {
     prepare('INSERT INTO groups (id, name, code, admin_token, passcode) VALUES (?, ?, ?, ?, ?)')
       .run(id, name.trim(), code, adminToken, passcode || null);
-    const group = prepare('SELECT * FROM groups WHERE id = ?').get(id);
+    const group = getOnce('SELECT * FROM groups WHERE id = ?', id);
     auditLog(req, 'create', 'group', id, { name: name.trim(), code });
-    // Strip admin_token from response
-    const { admin_token, ...safeGroup } = group;
-    res.status(201).json(safeGroup);
+    res.status(201).json(sanitizeGroup(group));
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Failed to create group' });
@@ -244,11 +379,18 @@ app.post('/api/v1/groups', requireAdmin, (req, res) => {
 });
 
 app.get('/api/v1/groups/:code', (req, res) => {
-  const group = prepare('SELECT * FROM groups WHERE code = ?').get(req.params.code);
-  if (!group) return res.status(404).json({ error: 'Group not found' });
+  const clientIp = getClientIp(req);
+  if (missingGroupLimiter.isLimited(clientIp)) {
+    return res.status(429).json({ error: 'Too many invalid group lookups. Please try again later.' });
+  }
+  const group = getOnce('SELECT * FROM groups WHERE code = ?', req.params.code);
+  if (!group) {
+    missingGroupLimiter.hit(clientIp);
+    return res.status(404).json({ error: 'Group not found' });
+  }
 
-  // Strip admin_token from group response
-  const { admin_token, ...safeGroup } = group;
+  // Strip admin_token and plaintext passcode from public group response
+  const safeGroup = sanitizeGroup(group);
 
   const members = prepare('SELECT * FROM members WHERE group_id = ?').all(group.id);
   const expenses = prepare(
@@ -291,10 +433,12 @@ app.get('/api/v1/groups/:code', (req, res) => {
   }
 
   const debtInfo = calculateSimplifiedDebtsFromDb(group.id);
+  const subgroups = allOnce('SELECT * FROM subgroups WHERE group_id = ? ORDER BY created_at ASC', group.id).map(subgroupJson);
 
   res.json({
     ...safeGroup,
     members,
+    subgroups,
     expenses: expensesWithSplits,
     settlements,
     notes,
@@ -312,11 +456,15 @@ app.delete('/api/v1/groups/:code', requireAdmin, (req, res) => {
   runOnce('DELETE FROM lists WHERE group_id = ?', group.id);
   runOnce('DELETE FROM travel_plans WHERE group_id = ?', group.id);
   runOnce('DELETE FROM stay WHERE group_id = ?', group.id);
+  runOnce('DELETE FROM subgroups WHERE group_id = ?', group.id);
   // Delete cascading: settlements, splits, expenses, notes, members, then group
   prepare('DELETE FROM settlements WHERE group_id = ?').run(group.id);
   prepare('DELETE FROM notes WHERE group_id = ?').run(group.id);
   const expIds = prepare('SELECT id FROM expenses WHERE group_id = ?').all(group.id);
-  expIds.forEach(e => prepare('DELETE FROM splits WHERE expense_id = ?').run(e.id));
+  expIds.forEach(e => {
+    deleteAttachmentsForExpense(e.id);
+    prepare('DELETE FROM splits WHERE expense_id = ?').run(e.id);
+  });
   prepare('DELETE FROM expenses WHERE group_id = ?').run(group.id);
   prepare('DELETE FROM members WHERE group_id = ?').run(group.id);
   prepare('DELETE FROM groups WHERE id = ?').run(group.id);
@@ -324,30 +472,39 @@ app.delete('/api/v1/groups/:code', requireAdmin, (req, res) => {
   res.json({ success: true });
 });
 
-app.patch('/api/v1/groups/:code', (req, res) => {
-  const group = prepare('SELECT * FROM groups WHERE code = ?').get(req.params.code);
+app.patch('/api/v1/groups/:code', async (req, res) => {
+  const group = getOnce('SELECT * FROM groups WHERE code = ?', req.params.code);
   if (!group) return res.status(404).json({ error: 'Group not found' });
+  const auth = await requireActorOrAdmin(req, group);
+  if (!auth.ok) return res.status(401).json({ error: auth.error });
+
   const { name, passcode: newPasscode } = req.body;
+  if (newPasscode !== undefined && !auth.isAdmin) {
+    return res.status(403).json({ error: 'Admin access required to update group passcode' });
+  }
   if (name === undefined && newPasscode === undefined) {
     return res.status(400).json({ error: 'No fields to update' });
   }
   if (name !== undefined && (typeof name !== 'string' || name.trim().length === 0 || name.trim().length > 50)) {
     return res.status(400).json({ error: 'Group name must be 1-50 characters' });
   }
+  if (newPasscode !== undefined && newPasscode !== null && (typeof newPasscode !== 'string' || newPasscode.length > 64)) {
+    return res.status(400).json({ error: 'Passcode must be a string up to 64 characters' });
+  }
   const changes = {};
   try {
     if (name !== undefined) {
-      prepare('UPDATE groups SET name = ? WHERE id = ?').run(name.trim(), group.id);
+      runOnce('UPDATE groups SET name = ? WHERE id = ?', name.trim(), group.id);
       changes.name = name.trim();
     }
     if (newPasscode !== undefined) {
-      prepare('UPDATE groups SET passcode = ? WHERE id = ?').run(newPasscode || null, group.id);
+      runOnce('UPDATE groups SET passcode = ? WHERE id = ?', newPasscode || null, group.id);
       changes.passcode = '***';
     }
     saveDb();
     auditLog(req, 'update', 'group', group.id, changes);
-    const updated = prepare('SELECT * FROM groups WHERE id = ?').get(group.id);
-    res.json(updated);
+    const updated = getOnce('SELECT * FROM groups WHERE id = ?', group.id);
+    res.json(sanitizeGroup(updated, { includePasscode: auth.isAdmin && newPasscode !== undefined }));
   } catch (err) {
     res.status(500).json({ error: 'Failed to update group' });
   }
@@ -385,10 +542,12 @@ app.post('/api/v1/groups/:code/members', (req, res) => {
 });
 
 // Edit member profile (name, venmo, zelle)
-app.patch('/api/v1/groups/:code/members/:id', (req, res) => {
-  const group = prepare('SELECT * FROM groups WHERE code = ?').get(req.params.code);
+app.patch('/api/v1/groups/:code/members/:id', async (req, res) => {
+  const group = getOnce('SELECT * FROM groups WHERE code = ?', req.params.code);
   if (!group) return res.status(404).json({ error: 'Group not found' });
-  const member = prepare('SELECT * FROM members WHERE id = ? AND group_id = ?').get(req.params.id, group.id);
+  const auth = await requireActorOrAdmin(req, group);
+  if (!auth.ok) return res.status(401).json({ error: auth.error });
+  const member = getOnce('SELECT * FROM members WHERE id = ? AND group_id = ?', req.params.id, group.id);
   if (!member) return res.status(404).json({ error: 'Member not found' });
 
   const { name, venmo_link, zelle_handle } = req.body;
@@ -460,9 +619,19 @@ app.patch('/api/v1/groups/:code/members/:id', (req, res) => {
   }
 });
 
-app.delete('/api/v1/groups/:code/members/:id', requireAdmin, (req, res) => {
+app.delete('/api/v1/groups/:code/members/:id', async (req, res) => {
   const group = getGroupByCode(req.params.code);
   if (!group) return res.status(404).json({ error: 'Group not found' });
+
+  // High-trust group management: allow either an admin session OR a current in-group member
+  const cookies = parseCookies(req.headers.cookie);
+  const sessionUser = cookies[COOKIE_NAME] ? await verifySession(cookies[COOKIE_NAME]) : null;
+  const isAdminSession = sessionUser && sessionUser.role === 'admin';
+  if (!isAdminSession) {
+    const { error: actorError } = requireActorMember(req, group);
+    if (actorError) return res.status(401).json({ error: 'Group member or admin access required' });
+  }
+
   const member = getOnce('SELECT * FROM members WHERE id = ? AND group_id = ?', req.params.id, group.id);
   if (!member) return res.status(404).json({ error: 'Member not found' });
 
@@ -491,6 +660,7 @@ app.delete('/api/v1/groups/:code/members/:id', requireAdmin, (req, res) => {
     // Remove expenses where this member was the payer
     const solePayerExpenses = allOnce('SELECT id FROM expenses WHERE payer_id = ? AND group_id = ?', req.params.id, group.id);
     solePayerExpenses.forEach(e => {
+      deleteAttachmentsForExpense(e.id);
       runOnce('DELETE FROM splits WHERE expense_id = ?', e.id);
       runOnce('DELETE FROM expenses WHERE id = ?', e.id);
     });
@@ -503,6 +673,19 @@ app.delete('/api/v1/groups/:code/members/:id', requireAdmin, (req, res) => {
       now, req.params.id, group.id);
     runOnce('UPDATE list_items SET assignee_id = NULL, revision = revision + 1, updated_at = ? WHERE assignee_id = ? AND list_id IN (SELECT id FROM lists WHERE group_id = ?)',
       now, req.params.id, group.id);
+    // Prune departing member from subgroups (delete subgroup if no members remain)
+    const groupSubgroups = allOnce('SELECT * FROM subgroups WHERE group_id = ?', group.id);
+    for (const row of groupSubgroups) {
+      const sg = subgroupJson(row);
+      const nextMembers = sg.member_ids.filter(id => id !== req.params.id);
+      const nextHeads = sg.head_ids.filter(id => id !== req.params.id);
+      if (nextMembers.length === 0) {
+        runOnce('DELETE FROM subgroups WHERE id = ?', sg.id);
+      } else if (nextMembers.length !== sg.member_ids.length || nextHeads.length !== sg.head_ids.length) {
+        runOnce('UPDATE subgroups SET member_ids = ?, head_ids = ? WHERE id = ?',
+          JSON.stringify(nextMembers), JSON.stringify(nextHeads), sg.id);
+      }
+    }
     // Remove the member
     runOnce('DELETE FROM members WHERE id = ? AND group_id = ?', req.params.id, group.id);
     saveDb();
@@ -514,15 +697,138 @@ app.delete('/api/v1/groups/:code/members/:id', requireAdmin, (req, res) => {
   }
 });
 
+// ==================== SUBGROUP PROFILE ROUTES ====================
+
+function subgroupJson(row) {
+  let memberIds = [];
+  let headIds = [];
+  try { memberIds = JSON.parse(row.member_ids || '[]'); } catch {}
+  try { headIds = JSON.parse(row.head_ids || '[]'); } catch {}
+  return {
+    id: row.id,
+    group_id: row.group_id,
+    label: row.label,
+    member_ids: Array.isArray(memberIds) ? memberIds : [],
+    head_ids: Array.isArray(headIds) ? headIds : [],
+    created_at: row.created_at,
+  };
+}
+
+function resolveHeadSubgroups(groupId, headSubgroupIds) {
+  if (!Array.isArray(headSubgroupIds) || headSubgroupIds.length === 0) return [];
+  const all = allOnce('SELECT * FROM subgroups WHERE group_id = ?', groupId).map(subgroupJson);
+  const byId = new Map(all.map(sg => [sg.id, sg]));
+  const result = [];
+  const seen = new Set();
+  for (const id of headSubgroupIds) {
+    if (seen.has(id)) continue;
+    const sg = byId.get(id);
+    if (sg && sg.head_ids.length > 0) {
+      seen.add(id);
+      result.push(sg);
+    }
+  }
+  return result;
+}
+
+app.get('/api/v1/groups/:code/subgroups', (req, res) => {
+  const group = getGroupByCode(req.params.code);
+  if (!group) return res.status(404).json({ error: 'Group not found' });
+  const rows = allOnce('SELECT * FROM subgroups WHERE group_id = ? ORDER BY created_at ASC', group.id);
+  res.json(rows.map(subgroupJson));
+});
+
+app.post('/api/v1/groups/:code/subgroups', (req, res) => {
+  const group = getGroupByCode(req.params.code);
+  if (!group) return res.status(404).json({ error: 'Group not found' });
+  const { error: actorError } = requireActorMember(req, group);
+  if (actorError) return res.status(400).json({ error: actorError });
+
+  const validationError = validateSubgroup(req.body);
+  if (validationError) return res.status(400).json({ error: validationError });
+
+  const memberIds = [...new Set(req.body.member_ids)];
+  const headIds = [...new Set(Array.isArray(req.body.head_ids) ? req.body.head_ids : [])];
+  const validMembers = new Set(allOnce('SELECT id FROM members WHERE group_id = ?', group.id).map(m => m.id));
+  for (const mid of memberIds) {
+    if (!validMembers.has(mid)) return res.status(400).json({ error: `Member ${mid} is not in this group` });
+  }
+  for (const hid of headIds) {
+    if (!validMembers.has(hid)) return res.status(400).json({ error: `Head member ${hid} is not in this group` });
+  }
+
+  const id = uuidv4();
+  const label = req.body.label.trim();
+  runOnce(
+    'INSERT INTO subgroups (id, group_id, label, member_ids, head_ids) VALUES (?, ?, ?, ?, ?)',
+    id, group.id, label, JSON.stringify(memberIds), JSON.stringify(headIds)
+  );
+  saveDb();
+  const created = subgroupJson(getOnce('SELECT * FROM subgroups WHERE id = ?', id));
+  auditLog(req, 'create', 'subgroup', id, { label, member_ids: memberIds, head_ids: headIds });
+  res.status(201).json(created);
+});
+
+app.patch('/api/v1/groups/:code/subgroups/:id', (req, res) => {
+  const group = getGroupByCode(req.params.code);
+  if (!group) return res.status(404).json({ error: 'Group not found' });
+  const { error: actorError } = requireActorMember(req, group);
+  if (actorError) return res.status(400).json({ error: actorError });
+
+  const existing = getOnce('SELECT * FROM subgroups WHERE id = ? AND group_id = ?', req.params.id, group.id);
+  if (!existing) return res.status(404).json({ error: 'Subgroup not found' });
+
+  const validationError = validateSubgroup(req.body);
+  if (validationError) return res.status(400).json({ error: validationError });
+
+  const memberIds = [...new Set(req.body.member_ids)];
+  const headIds = [...new Set(Array.isArray(req.body.head_ids) ? req.body.head_ids : [])];
+  const validMembers = new Set(allOnce('SELECT id FROM members WHERE group_id = ?', group.id).map(m => m.id));
+  for (const mid of memberIds) {
+    if (!validMembers.has(mid)) return res.status(400).json({ error: `Member ${mid} is not in this group` });
+  }
+  for (const hid of headIds) {
+    if (!validMembers.has(hid)) return res.status(400).json({ error: `Head member ${hid} is not in this group` });
+  }
+
+  const label = req.body.label.trim();
+  runOnce(
+    'UPDATE subgroups SET label = ?, member_ids = ?, head_ids = ? WHERE id = ? AND group_id = ?',
+    label, JSON.stringify(memberIds), JSON.stringify(headIds), existing.id, group.id
+  );
+  saveDb();
+  const updated = subgroupJson(getOnce('SELECT * FROM subgroups WHERE id = ?', existing.id));
+  auditLog(req, 'update', 'subgroup', existing.id, { label, member_ids: memberIds, head_ids: headIds });
+  res.json(updated);
+});
+
+app.delete('/api/v1/groups/:code/subgroups/:id', (req, res) => {
+  const group = getGroupByCode(req.params.code);
+  if (!group) return res.status(404).json({ error: 'Group not found' });
+  const { error: actorError } = requireActorMember(req, group);
+  if (actorError) return res.status(400).json({ error: actorError });
+
+  const existing = getOnce('SELECT * FROM subgroups WHERE id = ? AND group_id = ?', req.params.id, group.id);
+  if (!existing) return res.status(404).json({ error: 'Subgroup not found' });
+
+  runOnce('DELETE FROM subgroups WHERE id = ? AND group_id = ?', existing.id, group.id);
+  saveDb();
+  auditLog(req, 'delete', 'subgroup', existing.id, { label: existing.label });
+  res.json({ success: true });
+});
+
 // ==================== EXPENSE ROUTES ====================
 
-app.post('/api/v1/groups/:code/expenses', (req, res) => {
-  const group = prepare('SELECT * FROM groups WHERE code = ?').get(req.params.code);
+app.post('/api/v1/groups/:code/expenses', async (req, res) => {
+  const group = getOnce('SELECT * FROM groups WHERE code = ?', req.params.code);
   if (!group) return res.status(404).json({ error: 'Group not found' });
-  const { description, amount, payer_id, split_type, split_among, exact_amounts, percentages, shares: sharesInput, nights: nightsInput, nights_mode, calc_method: calcMethod, num_nights, date, date_range_start, date_range_end, created_by, category, notes, payers } = req.body;
+  const auth = await requireActorOrAdmin(req, group);
+  if (!auth.ok) return res.status(401).json({ error: auth.error });
+  const { description, amount, payer_id, split_type, split_among, exact_amounts, percentages, shares: sharesInput, nights: nightsInput, nights_mode, calc_method: calcMethod, num_nights, date, date_range_start, date_range_end, created_by, category, notes, payers, itemized, head_subgroup_ids } = req.body;
 
-  if (!description || description.trim().length === 0) return res.status(400).json({ error: 'Description is required' });
-  if (!amount || amount <= 0) return res.status(400).json({ error: 'Amount must be greater than $0' });
+  if (typeof description !== 'string' || description.trim().length === 0) return res.status(400).json({ error: 'Description is required' });
+  if (description.trim().length > MAX_EXPENSE_DESCRIPTION_LEN) return res.status(400).json({ error: `Description must be at most ${MAX_EXPENSE_DESCRIPTION_LEN} characters` });
+  if (typeof amount !== 'number' || !Number.isFinite(amount) || amount <= 0) return res.status(400).json({ error: 'Amount must be greater than $0' });
   if (!payer_id) return res.status(400).json({ error: 'Payer is required' });
 
   // Validate category if provided
@@ -541,17 +847,18 @@ app.post('/api/v1/groups/:code/expenses', (req, res) => {
 
   let splitMemberIds;
   if (split_among && split_among.length > 0) {
-    for (const mid of split_among) {
+    const uniqueSplit = [...new Set(split_among)];
+    for (const mid of uniqueSplit) {
       if (!memberIds.has(mid)) return res.status(400).json({ error: `Member ${mid} is not in this group` });
     }
-    splitMemberIds = split_among;
+    splitMemberIds = uniqueSplit;
   } else {
     splitMemberIds = members.map(m => m.id);
   }
   if (splitMemberIds.length === 0) return res.status(400).json({ error: 'At least one person must be in the split' });
 
   const roundedAmount = Math.round(amount * 100) / 100;
-  const { shares, error: splitError } = calculateSplits(type, roundedAmount, splitMemberIds, {
+  const { shares: rawShares, error: splitError } = calculateSplits(type, roundedAmount, splitMemberIds, {
     sharesInput,
     nightsInput,
     nightsMode: nights_mode,
@@ -561,8 +868,14 @@ app.post('/api/v1/groups/:code/expenses', (req, res) => {
     calcMethod: calcMethod,
     exactAmounts: exact_amounts,
     percentages,
+    itemizedInput: itemized,
   });
   if (splitError) return res.status(400).json({ error: splitError });
+
+  const activeHeadSubgroups = resolveHeadSubgroups(group.id, head_subgroup_ids);
+  const shares = activeHeadSubgroups.length > 0
+    ? applySubgroupHeads(rawShares, activeHeadSubgroups)
+    : rawShares;
 
   // Anti-fat-finger
   const recent = prepare(
@@ -594,8 +907,16 @@ app.post('/api/v1/groups/:code/expenses', (req, res) => {
     const payersDataJson = payers && payers.length > 0 ? JSON.stringify(payers) : null;
 
     const sharesDataJson = (type === 'shares' && sharesInput) ? JSON.stringify(sharesInput) : null;
-    prepare('INSERT INTO expenses (id, group_id, description, amount, payer_id, split_type, date, created_by, date_range_start, date_range_end, nights_data, category, notes, payers_data, shares_data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(id, group.id, description.trim(), roundedAmount, payer_id, type, expenseDate, created_by || null, drStart, drEnd, nightsDataJson, category || null, safeNotes, payersDataJson, sharesDataJson);
+    const itemizedDataJson = (type === 'itemized' && itemized) ? JSON.stringify(itemized) : null;
+    const subgroupDataJson = activeHeadSubgroups.length > 0
+      ? JSON.stringify({
+          head_subgroup_ids: activeHeadSubgroups.map(sg => sg.id),
+          subgroups: activeHeadSubgroups.map(sg => ({ id: sg.id, label: sg.label, member_ids: sg.member_ids, head_ids: sg.head_ids })),
+          raw_members: splitMemberIds,
+        })
+      : null;
+    prepare('INSERT INTO expenses (id, group_id, description, amount, payer_id, split_type, date, created_by, date_range_start, date_range_end, nights_data, category, notes, payers_data, shares_data, itemized_data, subgroup_data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(id, group.id, description.trim(), roundedAmount, payer_id, type, expenseDate, created_by || null, drStart, drEnd, nightsDataJson, category || null, safeNotes, payersDataJson, sharesDataJson, itemizedDataJson, subgroupDataJson);
     for (const [mid, share] of Object.entries(shares)) {
       prepare('INSERT INTO splits (expense_id, member_id, share) VALUES (?, ?, ?)').run(id, mid, share);
     }
@@ -623,27 +944,30 @@ app.post('/api/v1/groups/:code/expenses', (req, res) => {
   }
 });
 
-// Edit expense (anyone can edit)
-app.patch('/api/v1/groups/:code/expenses/:id', (req, res) => {
-  const group = prepare('SELECT * FROM groups WHERE code = ?').get(req.params.code);
+// Edit expense (in-group member or admin)
+app.patch('/api/v1/groups/:code/expenses/:id', async (req, res) => {
+  const group = getOnce('SELECT * FROM groups WHERE code = ?', req.params.code);
   if (!group) return res.status(404).json({ error: 'Group not found' });
+  const auth = await requireActorOrAdmin(req, group);
+  if (!auth.ok) return res.status(401).json({ error: auth.error });
 
-  const expense = prepare('SELECT * FROM expenses WHERE id = ? AND group_id = ?').get(req.params.id, group.id);
+  const expense = getOnce('SELECT * FROM expenses WHERE id = ? AND group_id = ?', req.params.id, group.id);
   if (!expense) return res.status(404).json({ error: 'Expense not found' });
 
-  const { description, amount, payer_id, split_type, split_among, exact_amounts, percentages, shares: sharesInput, nights: nightsInput, nights_mode, calc_method: calcMethod, num_nights, date, date_range_start, date_range_end, category, notes, payers } = req.body;
+  const { description, amount, payer_id, split_type, split_among, exact_amounts, percentages, shares: sharesInput, nights: nightsInput, nights_mode, calc_method: calcMethod, num_nights, date, date_range_start, date_range_end, category, notes, payers, itemized, head_subgroup_ids } = req.body;
 
   // Build update fields
   const updates = [];
   const values = [];
 
   if (description !== undefined) {
-    if (description.trim().length === 0) return res.status(400).json({ error: 'Description cannot be empty' });
+    if (typeof description !== 'string' || description.trim().length === 0) return res.status(400).json({ error: 'Description cannot be empty' });
+    if (description.trim().length > MAX_EXPENSE_DESCRIPTION_LEN) return res.status(400).json({ error: `Description must be at most ${MAX_EXPENSE_DESCRIPTION_LEN} characters` });
     updates.push('description = ?');
     values.push(description.trim());
   }
   if (amount !== undefined) {
-    if (amount <= 0) return res.status(400).json({ error: 'Amount must be > 0' });
+    if (typeof amount !== 'number' || !Number.isFinite(amount) || amount <= 0) return res.status(400).json({ error: 'Amount must be > 0' });
     updates.push('amount = ?');
     values.push(Math.round(amount * 100) / 100);
   }
@@ -676,19 +1000,34 @@ app.patch('/api/v1/groups/:code/expenses/:id', (req, res) => {
   const members = prepare('SELECT id FROM members WHERE group_id = ?').all(group.id);
   const memberIds = new Set(members.map(m => m.id));
 
-  let needsResplit = split_type || amount || split_among || sharesInput || exact_amounts || percentages || nightsInput || nights_mode || calcMethod;
+  let needsResplit = split_type || amount || split_among || sharesInput || exact_amounts || percentages || nightsInput || nights_mode || calcMethod || itemized || head_subgroup_ids !== undefined;
   let resolvedSplits = null;
   let nightsDataJson = null;
   let drStart = null;
   let drEnd = null;
 
   if (needsResplit) {
+    let storedSubgroupMeta = null;
+    if (expense.subgroup_data) {
+      try { storedSubgroupMeta = JSON.parse(expense.subgroup_data); } catch {}
+    }
+    let effectiveItemized = itemized;
+    if (effectiveItemized === undefined && newType === 'itemized' && expense.itemized_data) {
+      try { effectiveItemized = JSON.parse(expense.itemized_data); } catch {}
+    }
+    const effectiveHeadSubgroupIds = head_subgroup_ids !== undefined
+      ? head_subgroup_ids
+      : (Array.isArray(storedSubgroupMeta?.head_subgroup_ids) ? storedSubgroupMeta.head_subgroup_ids : []);
+
     let splitMemberIds;
     if (split_among && split_among.length > 0) {
-      for (const mid of split_among) {
+      const uniqueSplit = [...new Set(split_among)];
+      for (const mid of uniqueSplit) {
         if (!memberIds.has(mid)) return res.status(400).json({ error: `Member ${mid} not in group` });
       }
-      splitMemberIds = split_among;
+      splitMemberIds = uniqueSplit;
+    } else if (head_subgroup_ids === undefined && Array.isArray(storedSubgroupMeta?.raw_members) && storedSubgroupMeta.raw_members.length > 0) {
+      splitMemberIds = storedSubgroupMeta.raw_members.filter(mid => memberIds.has(mid));
     } else {
       const existingSplits = prepare('SELECT member_id FROM splits WHERE expense_id = ?').all(expense.id);
       splitMemberIds = existingSplits.map(s => s.member_id);
@@ -696,7 +1035,7 @@ app.patch('/api/v1/groups/:code/expenses/:id', (req, res) => {
     if (splitMemberIds.length === 0) return res.status(400).json({ error: 'At least one person must be in the split' });
 
     const roundedAmount = Math.round(newAmount * 100) / 100;
-    const { shares: newSplits, error: splitError } = calculateSplits(newType, roundedAmount, splitMemberIds, {
+    const { shares: rawSplits, error: splitError } = calculateSplits(newType, roundedAmount, splitMemberIds, {
       sharesInput,
       nightsInput,
       nightsMode: nights_mode,
@@ -706,9 +1045,13 @@ app.patch('/api/v1/groups/:code/expenses/:id', (req, res) => {
       calcMethod: calcMethod,
       exactAmounts: exact_amounts,
       percentages,
+      itemizedInput: effectiveItemized,
     });
-    resolvedSplits = newSplits;
     if (splitError) return res.status(400).json({ error: splitError });
+    const activeHeadSubgroups = resolveHeadSubgroups(group.id, effectiveHeadSubgroupIds);
+    resolvedSplits = activeHeadSubgroups.length > 0
+      ? applySubgroupHeads(rawSplits, activeHeadSubgroups)
+      : rawSplits;
 
     updates.push('split_type = ?');
     values.push(newType);
@@ -754,6 +1097,28 @@ app.patch('/api/v1/groups/:code/expenses/:id', (req, res) => {
       updates.push('shares_data = ?');
       values.push(null);
     }
+
+    // Handle itemized_data
+    if (newType === 'itemized' && itemized) {
+      updates.push('itemized_data = ?');
+      values.push(JSON.stringify(itemized));
+    } else if (newType !== 'itemized') {
+      updates.push('itemized_data = ?');
+      values.push(null);
+    }
+
+    // Handle subgroup_data
+    if (head_subgroup_ids !== undefined) {
+      const sgJson = activeHeadSubgroups.length > 0
+        ? JSON.stringify({
+            head_subgroup_ids: activeHeadSubgroups.map(sg => sg.id),
+            subgroups: activeHeadSubgroups.map(sg => ({ id: sg.id, label: sg.label, member_ids: sg.member_ids, head_ids: sg.head_ids })),
+            raw_members: splitMemberIds,
+          })
+        : null;
+      updates.push('subgroup_data = ?');
+      values.push(sgJson);
+    }
   }
 
   try {
@@ -778,19 +1143,17 @@ app.patch('/api/v1/groups/:code/expenses/:id', (req, res) => {
   res.json({ ...updated, splits });
 });
 
-app.delete('/api/v1/groups/:code/expenses/:id', (req, res) => {
-  const group = prepare('SELECT * FROM groups WHERE code = ?').get(req.params.code);
+app.delete('/api/v1/groups/:code/expenses/:id', async (req, res) => {
+  const group = getOnce('SELECT * FROM groups WHERE code = ?', req.params.code);
   if (!group) return res.status(404).json({ error: 'Group not found' });
-  const expense = prepare('SELECT * FROM expenses WHERE id = ? AND group_id = ?').get(req.params.id, group.id);
+  const auth = await requireActorOrAdmin(req, group);
+  if (!auth.ok) return res.status(401).json({ error: auth.error });
+  const expense = getOnce('SELECT * FROM expenses WHERE id = ? AND group_id = ?', req.params.id, group.id);
   if (!expense) return res.status(404).json({ error: 'Expense not found' });
-  prepare('DELETE FROM splits WHERE expense_id = ?').run(req.params.id);
-  prepare('DELETE FROM expenses WHERE id = ?').run(req.params.id);
-  // Delete associated attachments
-  const attachments = prepare('SELECT * FROM attachments WHERE expense_id = ?').all(req.params.id);
-  attachments.forEach(a => {
-    try { fs.unlinkSync(a.path); } catch {}
-  });
-  prepare('DELETE FROM attachments WHERE expense_id = ?').run(req.params.id);
+  runOnce('DELETE FROM splits WHERE expense_id = ?', req.params.id);
+  runOnce('DELETE FROM expenses WHERE id = ?', req.params.id);
+  // Delete associated attachments safely within UPLOAD_DIR
+  deleteAttachmentsForExpense(req.params.id);
   saveDb();
   auditLog(req, 'delete', 'expense', req.params.id, expense);
   res.json({ success: true });
@@ -798,17 +1161,50 @@ app.delete('/api/v1/groups/:code/expenses/:id', (req, res) => {
 
 // ==================== ATTACHMENT ROUTES ====================
 
-// Upload receipt to an expense
-app.post('/api/v1/groups/:code/expenses/:id/attachments', upload.single('receipt'), (req, res) => {
-  const group = prepare('SELECT * FROM groups WHERE code = ?').get(req.params.code);
+async function requireExpenseBeforeUpload(req, res, next) {
+  const group = getOnce('SELECT * FROM groups WHERE code = ?', req.params.code);
   if (!group) return res.status(404).json({ error: 'Group not found' });
-  const expense = prepare('SELECT * FROM expenses WHERE id = ? AND group_id = ?').get(req.params.id, group.id);
+  const auth = await requireActorOrAdmin(req, group);
+  if (!auth.ok) return res.status(401).json({ error: auth.error });
+  const expense = getOnce('SELECT * FROM expenses WHERE id = ? AND group_id = ?', req.params.id, group.id);
   if (!expense) return res.status(404).json({ error: 'Expense not found' });
+
+  const clientIp = getClientIp(req);
+  if (uploadLimiter.isLimited(clientIp)) {
+    return res.status(429).json({ error: 'Too many uploads. Please try again later.' });
+  }
+  const expCount = getOnce('SELECT COUNT(*) AS c FROM attachments WHERE expense_id = ?', expense.id)?.c || 0;
+  if (expCount >= MAX_ATTACHMENTS_PER_EXPENSE) {
+    return res.status(400).json({ error: `Maximum ${MAX_ATTACHMENTS_PER_EXPENSE} attachments per expense` });
+  }
+  const grpCount = getOnce(
+    'SELECT COUNT(*) AS c FROM attachments a JOIN expenses e ON a.expense_id = e.id WHERE e.group_id = ?',
+    group.id
+  )?.c || 0;
+  if (grpCount >= MAX_ATTACHMENTS_PER_GROUP) {
+    return res.status(400).json({ error: `Maximum ${MAX_ATTACHMENTS_PER_GROUP} attachments per group` });
+  }
+
+  uploadLimiter.hit(clientIp);
+  req._group = group;
+  req._expense = expense;
+  next();
+}
+
+// Upload receipt to an expense
+app.post('/api/v1/groups/:code/expenses/:id/attachments', requireExpenseBeforeUpload, upload.single('receipt'), (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
 
+  if (!matchesUploadMagicBytes(req.file.path, req.file.mimetype)) {
+    if (isInsideUploadDir(req.file.path)) {
+      try { fs.unlinkSync(req.file.path); } catch {}
+    }
+    return res.status(400).json({ error: 'Uploaded file content does not match its declared file type' });
+  }
+
   const id = uuidv4();
-  prepare('INSERT INTO attachments (id, expense_id, filename, mimetype, size, path) VALUES (?, ?, ?, ?, ?, ?)')
-    .run(id, req.params.id, req.file.originalname, req.file.mimetype, req.file.size, req.file.path);
+  runOnce('INSERT INTO attachments (id, expense_id, filename, mimetype, size, path) VALUES (?, ?, ?, ?, ?, ?)',
+    id, req.params.id, req.file.originalname, req.file.mimetype, req.file.size, req.file.path);
   saveDb();
   auditLog(req, 'upload', 'attachment', id, { expense_id: req.params.id, filename: req.file.originalname });
   res.status(201).json({ id, filename: req.file.originalname, mimetype: req.file.mimetype, size: req.file.size });
@@ -818,6 +1214,8 @@ app.post('/api/v1/groups/:code/expenses/:id/attachments', upload.single('receipt
 app.get('/api/v1/groups/:code/expenses/:id/attachments', (req, res) => {
   const group = prepare('SELECT * FROM groups WHERE code = ?').get(req.params.code);
   if (!group) return res.status(404).json({ error: 'Group not found' });
+  const expense = prepare('SELECT id FROM expenses WHERE id = ? AND group_id = ?').get(req.params.id, group.id);
+  if (!expense) return res.status(404).json({ error: 'Expense not found' });
   const attachments = prepare('SELECT id, filename, mimetype, size, created_at FROM attachments WHERE expense_id = ?').all(req.params.id);
   res.json(attachments);
 });
@@ -826,16 +1224,44 @@ app.get('/api/v1/groups/:code/expenses/:id/attachments', (req, res) => {
 app.get('/api/v1/attachments/:id/file', (req, res) => {
   const att = prepare('SELECT * FROM attachments WHERE id = ?').get(req.params.id);
   if (!att) return res.status(404).json({ error: 'Attachment not found' });
-  if (!fs.existsSync(att.path)) return res.status(404).json({ error: 'File not found on disk' });
-  res.sendFile(att.path);
+  let filePath = att.path;
+  if (!filePath || !isInsideUploadDir(filePath) || !fs.existsSync(filePath)) {
+    const fallback = path.join(UPLOAD_DIR, path.basename(filePath || ''));
+    if (filePath && isInsideUploadDir(fallback) && fs.existsSync(fallback)) {
+      filePath = fallback;
+    } else {
+      return res.status(404).json({ error: 'File not found on disk' });
+    }
+  }
+  const safeMime = ALLOWED_UPLOAD_MIMES.has((att.mimetype || '').toLowerCase())
+    ? att.mimetype.toLowerCase()
+    : 'application/octet-stream';
+  res.type(safeMime);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+  const safeName = String(att.filename || 'attachment').replace(/["\\\r\n]/g, '_');
+  res.setHeader('Content-Disposition', `inline; filename="${safeName}"`);
+  res.sendFile(path.resolve(filePath));
 });
 
-// Delete attachment
-app.delete('/api/v1/attachments/:id', (req, res) => {
-  const att = prepare('SELECT * FROM attachments WHERE id = ?').get(req.params.id);
+// Delete attachment (requires in-group member of the owning group, or admin)
+app.delete('/api/v1/attachments/:id', async (req, res) => {
+  const att = getOnce('SELECT * FROM attachments WHERE id = ?', req.params.id);
   if (!att) return res.status(404).json({ error: 'Attachment not found' });
-  try { fs.unlinkSync(att.path); } catch {}
-  prepare('DELETE FROM attachments WHERE id = ?').run(req.params.id);
+  const ownerGroup = getOnce(
+    'SELECT g.* FROM groups g JOIN expenses e ON e.group_id = g.id WHERE e.id = ?',
+    att.expense_id
+  );
+  if (ownerGroup) {
+    const auth = await requireActorOrAdmin(req, ownerGroup);
+    if (!auth.ok) return res.status(401).json({ error: auth.error });
+  } else if (!(await isAdminRequest(req))) {
+    return res.status(401).json({ error: 'Group member or admin access required' });
+  }
+  if (att.path && isInsideUploadDir(att.path)) {
+    try { fs.unlinkSync(att.path); } catch {}
+  }
+  runOnce('DELETE FROM attachments WHERE id = ?', req.params.id);
   saveDb();
   auditLog(req, 'delete', 'attachment', req.params.id, { filename: att.filename });
   res.json({ success: true });
@@ -843,9 +1269,11 @@ app.delete('/api/v1/attachments/:id', (req, res) => {
 
 // ==================== SETTLEMENT ROUTES ====================
 
-app.post('/api/v1/groups/:code/settlements', (req, res) => {
-  const group = prepare('SELECT * FROM groups WHERE code = ?').get(req.params.code);
+app.post('/api/v1/groups/:code/settlements', async (req, res) => {
+  const group = getOnce('SELECT * FROM groups WHERE code = ?', req.params.code);
   if (!group) return res.status(404).json({ error: 'Group not found' });
+  const auth = await requireActorOrAdmin(req, group);
+  if (!auth.ok) return res.status(401).json({ error: auth.error });
   const { from_id, to_id, amount } = req.body;
 
   if (!from_id || !to_id) return res.status(400).json({ error: 'from_id and to_id are required' });
@@ -884,10 +1312,12 @@ app.post('/api/v1/groups/:code/settlements', (req, res) => {
   }
 });
 
-app.delete('/api/v1/groups/:code/settlements/:id', (req, res) => {
-  const group = prepare('SELECT * FROM groups WHERE code = ?').get(req.params.code);
+app.delete('/api/v1/groups/:code/settlements/:id', async (req, res) => {
+  const group = getOnce('SELECT * FROM groups WHERE code = ?', req.params.code);
   if (!group) return res.status(404).json({ error: 'Group not found' });
-  const settlement = prepare('SELECT * FROM settlements WHERE id = ? AND group_id = ?').get(req.params.id, group.id);
+  const auth = await requireActorOrAdmin(req, group);
+  if (!auth.ok) return res.status(401).json({ error: auth.error });
+  const settlement = getOnce('SELECT * FROM settlements WHERE id = ? AND group_id = ?', req.params.id, group.id);
   if (!settlement) return res.status(404).json({ error: 'Settlement not found' });
 
   // Confirmed settlements are netted into balances — they can't be cancelled, only disputed records corrected
@@ -895,18 +1325,20 @@ app.delete('/api/v1/groups/:code/settlements/:id', (req, res) => {
     return res.status(400).json({ error: 'Confirmed settlements cannot be deleted' });
   }
 
-  prepare('DELETE FROM settlements WHERE id = ?').run(req.params.id);
+  runOnce('DELETE FROM settlements WHERE id = ?', req.params.id);
   saveDb();
-  const fromName = prepare('SELECT name FROM members WHERE id = ?').get(settlement.from_id)?.name || '?';
-  const toName = prepare('SELECT name FROM members WHERE id = ?').get(settlement.to_id)?.name || '?';
+  const fromName = getOnce('SELECT name FROM members WHERE id = ?', settlement.from_id)?.name || '?';
+  const toName = getOnce('SELECT name FROM members WHERE id = ?', settlement.to_id)?.name || '?';
   auditLog(req, 'delete', 'settlement', req.params.id, { from: fromName, to: toName, amount: settlement.amount });
   res.json({ ok: true });
 });
 
-app.patch('/api/v1/groups/:code/settlements/:id', (req, res) => {
-  const group = prepare('SELECT * FROM groups WHERE code = ?').get(req.params.code);
+app.patch('/api/v1/groups/:code/settlements/:id', async (req, res) => {
+  const group = getOnce('SELECT * FROM groups WHERE code = ?', req.params.code);
   if (!group) return res.status(404).json({ error: 'Group not found' });
-  const settlement = prepare('SELECT * FROM settlements WHERE id = ? AND group_id = ?').get(req.params.id, group.id);
+  const auth = await requireActorOrAdmin(req, group);
+  if (!auth.ok) return res.status(401).json({ error: auth.error });
+  const settlement = getOnce('SELECT * FROM settlements WHERE id = ? AND group_id = ?', req.params.id, group.id);
   if (!settlement) return res.status(404).json({ error: 'Settlement not found' });
 
   const { status } = req.body;
@@ -990,9 +1422,11 @@ app.post('/api/v1/groups/:code/notes', (req, res) => {
   }
 });
 
-app.patch('/api/v1/groups/:code/notes/:id', (req, res) => {
+app.patch('/api/v1/groups/:code/notes/:id', async (req, res) => {
   const group = getGroupByCode(req.params.code);
   if (!group) return res.status(404).json({ error: 'Group not found' });
+  const auth = await requireActorOrAdmin(req, group);
+  if (!auth.ok) return res.status(401).json({ error: auth.error });
   const payload = asObject(req.body);
   const validationError = validateNotePatch(payload);
   if (validationError) return res.status(400).json({ error: validationError });
@@ -1044,9 +1478,11 @@ app.patch('/api/v1/groups/:code/notes/:id', (req, res) => {
   }
 });
 
-app.delete('/api/v1/groups/:code/notes/:id', (req, res) => {
+app.delete('/api/v1/groups/:code/notes/:id', async (req, res) => {
   const group = getGroupByCode(req.params.code);
   if (!group) return res.status(404).json({ error: 'Group not found' });
+  const auth = await requireActorOrAdmin(req, group);
+  if (!auth.ok) return res.status(401).json({ error: auth.error });
   const note = getOnce('SELECT * FROM notes WHERE id = ? AND group_id = ?', req.params.id, group.id);
   if (!note) return res.status(404).json({ error: 'Note not found' });
 
@@ -1156,8 +1592,15 @@ function memberOfGroup(memberId, group) {
 // Lightweight group info: stay/travel_plans/lists(+items) plus counts. No
 // financial recomputation (the ledger reads keep their own paths).
 app.get('/api/v1/groups/:code/info', (req, res) => {
+  const clientIp = getClientIp(req);
+  if (missingGroupLimiter.isLimited(clientIp)) {
+    return res.status(429).json({ error: 'Too many invalid group lookups. Please try again later.' });
+  }
   const group = getGroupByCode(req.params.code);
-  if (!group) return res.status(404).json({ error: 'Group not found' });
+  if (!group) {
+    missingGroupLimiter.hit(clientIp);
+    return res.status(404).json({ error: 'Group not found' });
+  }
 
   const stayRow = getOnce('SELECT * FROM stay WHERE group_id = ?', group.id);
   const stay = stayRow ? stayJson(stayRow) : null;
@@ -1536,18 +1979,49 @@ app.delete('/api/v1/groups/:code/items/:itemId', (req, res) => {
   res.json({ ok: true });
 });
 
+// ==================== ERROR HANDLER ====================
+
+app.use((err, req, res, next) => {
+  if (!err) return next();
+  if (err instanceof multer.MulterError) {
+    if (err.code === 'LIMIT_FILE_SIZE') {
+      return res.status(413).json({ error: 'File too large (maximum 10MB)' });
+    }
+    return res.status(400).json({ error: err.message || 'Upload error' });
+  }
+  if (err.code === 'INVALID_FILE_TYPE') {
+    return res.status(400).json({ error: err.message });
+  }
+  if (err.status === 400 && (err.type === 'entity.parse.failed' || err instanceof SyntaxError)) {
+    return res.status(400).json({ error: 'Invalid JSON body' });
+  }
+  if (err.status === 413 || err.type === 'entity.too.large') {
+    return res.status(413).json({ error: 'Request payload too large' });
+  }
+  console.error('Unhandled API error:', err);
+  return res.status(500).json({ error: 'Internal server error' });
+});
+
 // ==================== START ====================
 
 async function start() {
   await initDb();
   const PORT = process.env.PORT || 3001;
-  app.listen(PORT, () => {
-    console.log(`SplitDumb server running on port ${PORT}`);
+  const HOST = process.env.HOST || '127.0.0.1';
+  app.listen(PORT, HOST, () => {
+    console.log(`SplitDumb server running on ${HOST}:${PORT}`);
   });
 }
 
 // Export for sub-app mounting; auto-start only when run directly
-module.exports = { app, start };
+module.exports = {
+  app,
+  start,
+  _resetRateLimiters: () => {
+    missingGroupLimiter.reset();
+    uploadLimiter.reset();
+  },
+};
 
 if (require.main === module) {
   start().catch(err => {

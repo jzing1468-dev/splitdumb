@@ -91,6 +91,10 @@ export const api = {
   editMember: (code, id, data) => memberRequest(code, `/groups/${code}/members/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
   removeMember: (code, id, force = false) => memberRequest(code, `/groups/${code}/members/${id}${force ? '?force=true' : ''}`, { method: 'DELETE' }),
 
+  addSubgroup: (code, data) => memberRequest(code, `/groups/${code}/subgroups`, { method: 'POST', body: JSON.stringify(data) }),
+  updateSubgroup: (code, id, data) => memberRequest(code, `/groups/${code}/subgroups/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  deleteSubgroup: (code, id) => memberRequest(code, `/groups/${code}/subgroups/${id}`, { method: 'DELETE' }),
+
   addExpense: (code, data) => memberRequest(code, `/groups/${code}/expenses`, { method: 'POST', body: JSON.stringify(data) }),
   editExpense: (code, id, data) => memberRequest(code, `/groups/${code}/expenses/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
   deleteExpense: (code, id) => memberRequest(code, `/groups/${code}/expenses/${id}`, { method: 'DELETE' }),
@@ -139,5 +143,7 @@ export const api = {
     if (!res.ok) throw new Error(data.error || 'Upload failed');
     return data;
   },
-  deleteAttachment: (id) => request(`/attachments/${id}`, { method: 'DELETE' }),
+  deleteAttachment: (id, code) => code
+    ? memberRequest(code, `/attachments/${id}`, { method: 'DELETE' })
+    : request(`/attachments/${id}`, { method: 'DELETE' }),
 };

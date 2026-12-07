@@ -22,7 +22,7 @@ function parseCookies(cookieHeader) {
 
 async function verifySession(token) {
   try {
-    const { payload } = await jwtVerify(token, SECRET);
+    const { payload } = await jwtVerify(token, SECRET, { algorithms: ['HS256'] });
     return { username: payload.username, role: payload.role };
   } catch {
     return null;

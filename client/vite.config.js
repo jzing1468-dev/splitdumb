@@ -31,12 +31,12 @@ export default defineConfig({
     include: ['react', 'react-dom'],
   },
   build: {
-    sourcemap: true,
+    sourcemap: false,
   },
   server: {
     proxy: {
       '/splitdumb/api': {
-        target: 'http://localhost:3001',
+        target: `http://localhost:${process.env.BACKEND_PORT || 3001}`,
         rewrite: (path) => path.replace(/^\/splitdumb/, ''),
         changeOrigin: true,
       }
