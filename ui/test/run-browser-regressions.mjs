@@ -59,8 +59,17 @@ try {
     try { debugPort = (await readFile(path.join(profile, 'DevToolsActivePort'), 'utf8')).split('\n')[0]; }
     catch { await delay(50); }
   }
-  const targets = await (await fetch(`http://127.0.0.1:${debugPort}/json/list`)).json();
-  const target = targets.find(item => item.type === 'page');
+  let target;
+  while (!target) {
+    if (browserError) throw browserError;
+    if (chrome.exitCode !== null) throw new Error(`Browser exited: ${chrome.exitCode}`);
+    if (Date.now() > deadline) throw new Error('Browser page target did not appear in 15 seconds');
+    try {
+      const targets = await (await fetch(`http://127.0.0.1:${debugPort}/json/list`)).json();
+      target = targets.find(item => item.type === 'page' && item.webSocketDebuggerUrl);
+    } catch {}
+    if (!target) await delay(50);
+  }
   socket = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => { socket.addEventListener('open', resolve, { once: true }); socket.addEventListener('error', reject, { once: true }); });
   let serial = 0;

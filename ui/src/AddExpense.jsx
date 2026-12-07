@@ -1,5 +1,6 @@
 import { useState, useMemo, useEffect } from 'react';
 import { CATEGORY_MAP } from '@splitdumb/core/categories';
+import { applySubgroupHeads, parseAmountExpression } from '@splitdumb/core/splits';
 import NumberInput from './NumberInput';
 
 /**
@@ -15,8 +16,8 @@ import NumberInput from './NumberInput';
  *   - AttachmentManager: React component (optional, for server app only)
  *   - attachmentProps: object (optional, passed to AttachmentManager)
  */
-function AddExpense({ members, expense, adapter, features = {}, actor, onClose, onSaved, AttachmentManager, attachmentProps }) {
-  const isEditing = !!expense;
+function AddExpense({ members, subgroups = [], expense, isDuplicate = false, adapter, features = {}, actor, onClose, onSaved, AttachmentManager, attachmentProps }) {
+  const isEditing = !!expense && !isDuplicate;
   const [description, setDescription] = useState(expense?.description || '');
   const [amount, setAmount] = useState(expense?.amount?.toString() || '');
   const [payerId, setPayerId] = useState(expense?.payer_id || expense?.payerId || actor?.id || members?.[0]?.id || '');
@@ -26,9 +27,109 @@ function AddExpense({ members, expense, adapter, features = {}, actor, onClose, 
     const payerInSplits = expense.splits?.some(s => (s.member_id || s.memberId) === (expense.payer_id || expense.payerId));
     return payerInSplits !== false;
   });
-  const [splitAmong, setSplitAmong] = useState(
-    expense ? (expense.splits?.map(s => s.member_id || s.memberId) || []) : (members?.map(m => m.id) || [])
-  );
+  const [splitAmong, setSplitAmong] = useState(() => {
+    if (expense) {
+      if (expense.subgroup_data) {
+        try {
+          const parsed = typeof expense.subgroup_data === 'string' ? JSON.parse(expense.subgroup_data) : expense.subgroup_data;
+          if (Array.isArray(parsed.raw_members) && parsed.raw_members.length > 0) return parsed.raw_members;
+        } catch {}
+      }
+      return expense.splits?.map(s => s.member_id || s.memberId) || [];
+    }
+    return members?.map(m => m.id) || [];
+  });
+  const [activeHeadSubgroupIds, setActiveHeadSubgroupIds] = useState(() => {
+    if (expense?.subgroup_data) {
+      try {
+        const parsed = typeof expense.subgroup_data === 'string' ? JSON.parse(expense.subgroup_data) : expense.subgroup_data;
+        if (Array.isArray(parsed.head_subgroup_ids)) return parsed.head_subgroup_ids;
+      } catch {}
+    }
+    if (expense) return [];
+    return (subgroups || []).filter(sg => Array.isArray(sg.head_ids) && sg.head_ids.length > 0).map(sg => sg.id);
+  });
+  const [itemizedItems, setItemizedItems] = useState(() => {
+    if (expense && (expense.split_type === 'itemized' || expense.splitType === 'itemized') && expense.itemized_data) {
+      try {
+        const parsed = typeof expense.itemized_data === 'string' ? JSON.parse(expense.itemized_data) : expense.itemized_data;
+        if (parsed?.items) return Object.fromEntries(Object.entries(parsed.items).map(([k, v]) => [k, String(v)]));
+      } catch {}
+    }
+    return {};
+  });
+  const [taxMode, setTaxMode] = useState(() => {
+    if (expense && (expense.split_type === 'itemized' || expense.splitType === 'itemized') && expense.itemized_data) {
+      try {
+        const parsed = typeof expense.itemized_data === 'string' ? JSON.parse(expense.itemized_data) : expense.itemized_data;
+        if (parsed?.tax_mode === 'amt') return 'amt';
+      } catch {}
+    }
+    return 'pct';
+  });
+  const [taxRate, setTaxRate] = useState(() => {
+    if (expense && (expense.split_type === 'itemized' || expense.splitType === 'itemized') && expense.itemized_data) {
+      try {
+        const parsed = typeof expense.itemized_data === 'string' ? JSON.parse(expense.itemized_data) : expense.itemized_data;
+        if (parsed?.tax_rate !== undefined) return String(parsed.tax_rate);
+      } catch {}
+    }
+    return '';
+  });
+  const [taxAmount, setTaxAmount] = useState(() => {
+    if (expense && (expense.split_type === 'itemized' || expense.splitType === 'itemized') && expense.itemized_data) {
+      try {
+        const parsed = typeof expense.itemized_data === 'string' ? JSON.parse(expense.itemized_data) : expense.itemized_data;
+        if (parsed?.tax_amount !== undefined) return String(parsed.tax_amount);
+      } catch {}
+    }
+    return '';
+  });
+  const [tipMode, setTipMode] = useState(() => {
+    if (expense && (expense.split_type === 'itemized' || expense.splitType === 'itemized') && expense.itemized_data) {
+      try {
+        const parsed = typeof expense.itemized_data === 'string' ? JSON.parse(expense.itemized_data) : expense.itemized_data;
+        if (parsed?.tip_mode === 'amt') return 'amt';
+      } catch {}
+    }
+    return 'pct';
+  });
+  const [tipRate, setTipRate] = useState(() => {
+    if (expense && (expense.split_type === 'itemized' || expense.splitType === 'itemized') && expense.itemized_data) {
+      try {
+        const parsed = typeof expense.itemized_data === 'string' ? JSON.parse(expense.itemized_data) : expense.itemized_data;
+        if (parsed?.tip_rate !== undefined) return String(parsed.tip_rate);
+      } catch {}
+    }
+    return '';
+  });
+  const [tipAmount, setTipAmount] = useState(() => {
+    if (expense && (expense.split_type === 'itemized' || expense.splitType === 'itemized') && expense.itemized_data) {
+      try {
+        const parsed = typeof expense.itemized_data === 'string' ? JSON.parse(expense.itemized_data) : expense.itemized_data;
+        if (parsed?.tip_amount !== undefined) return String(parsed.tip_amount);
+      } catch {}
+    }
+    return '';
+  });
+  const [sharedItems, setSharedItems] = useState(() => {
+    if (expense && (expense.split_type === 'itemized' || expense.splitType === 'itemized') && expense.itemized_data) {
+      try {
+        const parsed = typeof expense.itemized_data === 'string' ? JSON.parse(expense.itemized_data) : expense.itemized_data;
+        if (Array.isArray(parsed?.shared_items)) {
+          return parsed.shared_items.map(si => ({
+            label: si.label || '',
+            amount: si.amount !== undefined ? String(si.amount) : '',
+            member_ids: Array.isArray(si.member_ids) ? si.member_ids : [],
+          }));
+        }
+      } catch {}
+    }
+    return [];
+  });
+  const [showDetails, setShowDetails] = useState(() => (
+    Boolean(isEditing && (expense?.category || expense?.notes || expense?.attachment_count > 0))
+  ));
   const [exactAmounts, setExactAmounts] = useState(
     expense && (expense.split_type === 'exact' || expense.splitType === 'exact')
       ? Object.fromEntries(expense.splits?.map(s => [s.member_id || s.memberId, s.share.toString()])) || {}
@@ -115,7 +216,7 @@ function AddExpense({ members, expense, adapter, features = {}, actor, onClose, 
     }
     return {};
   });
-  const [date, setDate] = useState(expense?.date || new Date().toISOString().split('T')[0]);
+  const [date, setDate] = useState((!isDuplicate && expense?.date) || new Date().toISOString().split('T')[0]);
   const [category, setCategory] = useState(expense?.category || '');
   const [notes, setNotes] = useState(expense?.notes || '');
 
@@ -136,8 +237,8 @@ function AddExpense({ members, expense, adapter, features = {}, actor, onClose, 
   const [pendingFiles, setPendingFiles] = useState([]);
   const [uploadingReceipts, setUploadingReceipts] = useState(false);
 
-  // Track which expense ID we've synced to; only re-sync when it changes
-  const [syncedExpenseId, setSyncedExpenseId] = useState(null);
+  // Track which expense ID we've synced to; initialize to current expense ID so mount doesn't clobber initial state
+  const [syncedExpenseId, setSyncedExpenseId] = useState(expense?.id || null);
 
   useEffect(() => {
     const currentId = expense?.id || null;
@@ -153,6 +254,17 @@ function AddExpense({ members, expense, adapter, features = {}, actor, onClose, 
       setSplitAmong(members?.map(m => m.id) || []);
       setExactAmounts({});
       setPercentages({});
+      setItemizedItems({});
+      setTaxMode('pct');
+      setTaxRate('');
+      setTaxAmount('');
+      setTipMode('pct');
+      setTipRate('');
+      setTipAmount('');
+      setSharedItems([]);
+      setActiveHeadSubgroupIds(
+        (subgroups || []).filter(sg => Array.isArray(sg.head_ids) && sg.head_ids.length > 0).map(sg => sg.id)
+      );
       setSharesInput(Object.fromEntries(members?.map(m => [m.id, '1']) || []));
       setNightsMode('dates');
       setCalcMethod('proportional');
@@ -279,7 +391,16 @@ function AddExpense({ members, expense, adapter, features = {}, actor, onClose, 
   }, [splitAmong, includePayer, payerId]);
 
   const toggleMember = (id) => {
+    const isAdding = !splitAmong.includes(id);
     setSplitAmong(prev => prev.includes(id) ? prev.filter(m => m !== id) : [...prev, id]);
+    if (isAdding) {
+      const matchingHeadIds = (subgroups || [])
+        .filter(sg => Array.isArray(sg.head_ids) && sg.head_ids.length > 0 && (sg.member_ids || []).includes(id))
+        .map(sg => sg.id);
+      if (matchingHeadIds.length > 0) {
+        setActiveHeadSubgroupIds(prev => [...new Set([...prev, ...matchingHeadIds])]);
+      }
+    }
   };
 
   const dayLabels = useMemo(() => {
@@ -316,15 +437,18 @@ function AddExpense({ members, expense, adapter, features = {}, actor, onClose, 
     const numAmount = payers.length > 0
       ? payers.reduce((s, p) => s + (parseFloat(p.amount) || 0), 0)
       : (parseFloat(amount) || 0);
-    if (numAmount <= 0 || effectiveSplitAmong.length === 0) return { preview: {}, breakdown: null };
+    if (effectiveSplitAmong.length === 0) return { preview: {}, breakdown: null };
+    if (numAmount <= 0 && splitType !== 'itemized') return { preview: {}, breakdown: null };
 
     if (splitType === 'equal') {
-      const perPerson = Math.round((numAmount / effectiveSplitAmong.length) * 100) / 100;
+      const rounded = Math.round(numAmount * 100) / 100;
+      const perPerson = Math.round((rounded / effectiveSplitAmong.length) * 100) / 100;
       const total = Math.round(perPerson * effectiveSplitAmong.length * 100) / 100;
-      const remainder = Math.round((numAmount - total) * 100) / 100;
+      const remainderCents = Math.round((rounded - total) * 100);
       const result = {};
       effectiveSplitAmong.forEach((id, i) => {
-        result[id] = perPerson + (i < Math.round(remainder * 100) ? 0.01 : 0);
+        const adj = i < Math.abs(remainderCents) ? (remainderCents > 0 ? 0.01 : -0.01) : 0;
+        result[id] = Math.round((perPerson + adj) * 100) / 100;
       });
       return { preview: result, breakdown: null };
     }
@@ -406,9 +530,126 @@ function AddExpense({ members, expense, adapter, features = {}, actor, onClose, 
       });
       return { preview: result, breakdown: null };
     }
+    if (splitType === 'itemized') {
+      const preTaxByMember = {};
+      effectiveSplitAmong.forEach(id => {
+        const val = parseAmountExpression(itemizedItems[id]);
+        if (Number.isFinite(val) && val > 0) preTaxByMember[id] = val;
+      });
+      sharedItems.forEach(si => {
+        const amt = parseAmountExpression(si.amount);
+        if (!Number.isFinite(amt) || amt <= 0) return;
+        const participants = (si.member_ids && si.member_ids.length > 0 ? si.member_ids : effectiveSplitAmong)
+          .filter(id => effectiveSplitAmong.includes(id));
+        if (participants.length === 0) return;
+        const perPerson = amt / participants.length;
+        participants.forEach(id => { preTaxByMember[id] = (preTaxByMember[id] || 0) + perPerson; });
+      });
+      const included = Object.entries(preTaxByMember).filter(([, v]) => v > 0);
+      const subtotal = included.reduce((s, [, v]) => s + v, 0);
+      if (subtotal <= 0) return { preview: {}, breakdown: null };
+      const taxAmt = taxMode === 'amt' ? (parseFloat(taxAmount) || 0) : subtotal * ((parseFloat(taxRate) || 0) / 100);
+      const tipAmt = tipMode === 'amt' ? (parseFloat(tipAmount) || 0) : subtotal * ((parseFloat(tipRate) || 0) / 100);
+      const computedTotal = Math.round((subtotal + taxAmt + tipAmt) * 100) / 100;
+      const targetTotal = numAmount > 0 ? Math.round(numAmount * 100) / 100 : computedTotal;
+      if (targetTotal <= 0) return { preview: {}, breakdown: null };
+
+      const result = {};
+      let allocated = 0;
+      included.forEach(([id, val]) => {
+        const s = Math.round((val / subtotal) * targetTotal * 100) / 100;
+        result[id] = s;
+        allocated += s;
+      });
+      const remCents = Math.round((targetTotal - allocated) * 100);
+      if (remCents !== 0) {
+        const sorted = [...included].sort((a, b) => b[1] - a[1]);
+        const dir = remCents > 0 ? 0.01 : -0.01;
+        for (let i = 0; i < Math.abs(remCents) && i < sorted.length; i++) {
+          result[sorted[i][0]] = Math.round((result[sorted[i][0]] + dir) * 100) / 100;
+        }
+      }
+      return { preview: result, breakdown: null };
+    }
 
     return { preview: {}, breakdown: null };
-  }, [amount, splitType, effectiveSplitAmong, sharesInput, exactAmounts, percentages, daysInput, dayLabels, calcMethod, members, payers]);
+  }, [amount, splitType, effectiveSplitAmong, sharesInput, exactAmounts, percentages, itemizedItems, sharedItems, taxMode, taxRate, taxAmount, tipMode, tipRate, tipAmount, daysInput, dayLabels, calcMethod, members, payers]);
+
+  const itemizedSummary = useMemo(() => {
+    let subtotal = 0;
+    let hasInvalidExpr = false;
+    effectiveSplitAmong.forEach(id => {
+      const raw = itemizedItems[id];
+      if (raw !== undefined && raw !== '') {
+        const val = parseAmountExpression(raw);
+        if (Number.isNaN(val)) hasInvalidExpr = true;
+        else if (val > 0) subtotal += val;
+      }
+    });
+    sharedItems.forEach(si => {
+      if (si.amount !== undefined && si.amount !== '') {
+        const amt = parseAmountExpression(si.amount);
+        if (Number.isNaN(amt)) hasInvalidExpr = true;
+        else if (amt > 0) {
+          const participants = (si.member_ids && si.member_ids.length > 0 ? si.member_ids : effectiveSplitAmong)
+            .filter(id => effectiveSplitAmong.includes(id));
+          if (participants.length > 0) subtotal += amt;
+        }
+      }
+    });
+    const tRate = parseFloat(taxRate) || 0;
+    const pRate = parseFloat(tipRate) || 0;
+    const taxAmt = taxMode === 'amt' ? (parseFloat(taxAmount) || 0) : subtotal * (tRate / 100);
+    const tipAmt = tipMode === 'amt' ? (parseFloat(tipAmount) || 0) : subtotal * (pRate / 100);
+    const computedTotal = Math.round((subtotal + taxAmt + tipAmt) * 100) / 100;
+    return { subtotal, taxRate: tRate, tipRate: pRate, taxAmt, tipAmt, computedTotal, hasInvalidExpr };
+  }, [effectiveSplitAmong, itemizedItems, sharedItems, taxMode, taxRate, taxAmount, tipMode, tipRate, tipAmount]);
+
+  const relevantHeadSubgroups = useMemo(() => {
+    const splitSet = new Set(effectiveSplitAmong);
+    return (subgroups || []).filter(sg =>
+      Array.isArray(sg.head_ids) && sg.head_ids.length > 0 &&
+      (sg.member_ids || []).some(mid => splitSet.has(mid))
+    );
+  }, [subgroups, effectiveSplitAmong]);
+
+  const activeHeadSubgroups = useMemo(() => {
+    const activeSet = new Set(activeHeadSubgroupIds);
+    return relevantHeadSubgroups.filter(sg => activeSet.has(sg.id));
+  }, [relevantHeadSubgroups, activeHeadSubgroupIds]);
+
+  const finalPreview = useMemo(() => {
+    if (Object.keys(previewAndBreakdown.preview).length === 0) return {};
+    return activeHeadSubgroups.length > 0
+      ? applySubgroupHeads(previewAndBreakdown.preview, activeHeadSubgroups)
+      : previewAndBreakdown.preview;
+  }, [previewAndBreakdown.preview, activeHeadSubgroups]);
+
+  const applySubgroupPreset = (sg) => {
+    const sgMembers = (sg.member_ids || []).filter(id => members?.some(m => m.id === id));
+    if (sgMembers.length === 0) return;
+    const hasHead = Array.isArray(sg.head_ids) && sg.head_ids.length > 0;
+
+    if (!hasHead) {
+      setSplitAmong(sgMembers);
+      return;
+    }
+
+    const allSelected = splitAmong.length === (members?.length || 0);
+    const allSgSelected = sgMembers.every(id => splitAmong.includes(id));
+    if (allSelected && sgMembers.length < (members?.length || 0)) {
+      setSplitAmong(sgMembers);
+      setActiveHeadSubgroupIds([sg.id]);
+    } else if (allSgSelected) {
+      const next = splitAmong.filter(id => !sgMembers.includes(id));
+      setSplitAmong(next);
+      setActiveHeadSubgroupIds(prev => prev.filter(id => id !== sg.id));
+    } else {
+      const next = [...new Set([...splitAmong, ...sgMembers])];
+      setSplitAmong(next);
+      setActiveHeadSubgroupIds(prev => (prev.includes(sg.id) ? prev : [...prev, sg.id]));
+    }
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -416,6 +657,8 @@ function AddExpense({ members, expense, adapter, features = {}, actor, onClose, 
     let numAmount = parseFloat(amount);
     if (payers.length > 0) {
       numAmount = payers.reduce((s, p) => s + (parseFloat(p.amount) || 0), 0);
+    } else if (splitType === 'itemized' && (!numAmount || numAmount <= 0) && itemizedSummary.computedTotal > 0) {
+      numAmount = itemizedSummary.computedTotal;
     }
     if (!numAmount || numAmount <= 0) { setError('Amount must be greater than $0'); return; }
     if (!description.trim()) { setError('Description is required'); return; }
@@ -431,6 +674,12 @@ function AddExpense({ members, expense, adapter, features = {}, actor, onClose, 
     }
     if (splitType === 'shares') {
       if (effectiveSplitAmong.reduce((sum, id) => sum + (parseFloat(sharesInput[id]) || 0), 0) <= 0) { setError('Total shares must be > 0'); return; }
+    }
+    if (splitType === 'itemized') {
+      if (itemizedSummary.hasInvalidExpr) { setError('Use numbers or simple + expressions (e.g. 14.50 + 6)'); return; }
+      if (itemizedSummary.subtotal <= 0) { setError('Enter at least one pre-tax price greater than $0'); return; }
+      if (taxMode === 'pct' && (itemizedSummary.taxRate < 0 || itemizedSummary.taxRate > 100)) { setError('Tax rate must be between 0% and 100%'); return; }
+      if (tipMode === 'pct' && (itemizedSummary.tipRate < 0 || itemizedSummary.tipRate > 200)) { setError('Tip percentage must be between 0% and 200%'); return; }
     }
     if (splitType === 'nights') {
       if (nightsMode === 'dates' && (!dateRangeStart || !dateRangeEnd)) { setError('Select a date range'); return; }
@@ -451,9 +700,44 @@ function AddExpense({ members, expense, adapter, features = {}, actor, onClose, 
       split_among: effectiveSplitAmong,
       date,
     };
-    if (splitType === 'exact') payload.exact_amounts = exactAmounts;
-    if (splitType === 'percentage') payload.percentages = percentages;
+    if (splitType === 'exact') {
+      payload.exact_amounts = Object.fromEntries(effectiveSplitAmong.map(id => [id, parseFloat(exactAmounts[id]) || 0]));
+    }
+    if (splitType === 'percentage') {
+      payload.percentages = Object.fromEntries(effectiveSplitAmong.map(id => [id, parseFloat(percentages[id]) || 0]));
+    }
     if (splitType === 'shares') payload.shares = Object.fromEntries(effectiveSplitAmong.map(id => [id, parseFloat(sharesInput[id]) || 1]));
+    if (splitType === 'itemized') {
+      const cleanItems = {};
+      effectiveSplitAmong.forEach(id => {
+        const v = parseAmountExpression(itemizedItems[id]);
+        if (Number.isFinite(v) && v > 0) cleanItems[id] = v;
+      });
+      const cleanShared = sharedItems
+        .map(si => ({
+          label: (si.label || '').trim(),
+          amount: parseAmountExpression(si.amount),
+          member_ids: (si.member_ids && si.member_ids.length > 0 ? si.member_ids : effectiveSplitAmong)
+            .filter(id => effectiveSplitAmong.includes(id)),
+        }))
+        .filter(si => Number.isFinite(si.amount) && si.amount > 0 && si.member_ids.length > 0);
+
+      payload.itemized = {
+        items: cleanItems,
+        shared_items: cleanShared,
+        tax_mode: taxMode,
+        tax_rate: taxMode === 'pct' ? (parseFloat(taxRate) || 0) : 0,
+        tax_amount: taxMode === 'amt' ? (parseFloat(taxAmount) || 0) : 0,
+        tip_mode: tipMode,
+        tip_rate: tipMode === 'pct' ? (parseFloat(tipRate) || 0) : 0,
+        tip_amount: tipMode === 'amt' ? (parseFloat(tipAmount) || 0) : 0,
+      };
+    }
+    if (activeHeadSubgroups.length > 0) {
+      payload.head_subgroup_ids = activeHeadSubgroups.map(sg => sg.id);
+    } else if (isEditing) {
+      payload.head_subgroup_ids = [];
+    }
     if (splitType === 'nights') {
       payload.nights = daysInput;
       payload.nights_mode = nightsMode;
@@ -461,9 +745,15 @@ function AddExpense({ members, expense, adapter, features = {}, actor, onClose, 
       if (nightsMode === 'dates') { payload.date_range_start = dateRangeStart; payload.date_range_end = dateRangeEnd; }
       if (nightsMode === 'count') { payload.num_nights = parseInt(numNights) || 0; }
     }
-    if (category !== undefined && category !== '') payload.category = category;
-    if (notes.trim() !== '') payload.notes = notes.trim();
-    if (payers.length > 0) payload.payers = payers;
+    if (isEditing) {
+      payload.category = category || '';
+      payload.notes = notes.trim();
+      payload.payers = payers;
+    } else {
+      if (category !== undefined && category !== '') payload.category = category;
+      if (notes.trim() !== '') payload.notes = notes.trim();
+      if (payers.length > 0) payload.payers = payers;
+    }
 
     setLoading(true);
     try {
@@ -488,11 +778,19 @@ function AddExpense({ members, expense, adapter, features = {}, actor, onClose, 
   };
 
   const toggleAll = () => {
-    setSplitAmong(splitAmong.length === members.length ? [] : members.map(m => m.id));
+    if (splitAmong.length === members.length) {
+      setSplitAmong([]);
+    } else {
+      setSplitAmong(members.map(m => m.id));
+      setActiveHeadSubgroupIds(
+        (subgroups || []).filter(sg => Array.isArray(sg.head_ids) && sg.head_ids.length > 0).map(sg => sg.id)
+      );
+    }
   };
 
   const splitTypes = [
     { key: 'equal', label: 'Equal' },
+    { key: 'itemized', label: 'Itemized' },
     { key: 'shares', label: 'Shares' },
     { key: 'nights', label: 'Per Day' },
     { key: 'exact', label: 'Exact' },
@@ -607,6 +905,32 @@ function AddExpense({ members, expense, adapter, features = {}, actor, onClose, 
                 {splitAmong.length === members.length ? 'Deselect all' : 'Select all'}
               </button>
             </div>
+            {subgroups.length > 0 && (
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8, marginTop: 4 }}>
+                {subgroups.map(sg => {
+                  const hasHead = Array.isArray(sg.head_ids) && sg.head_ids.length > 0;
+                  const sgMembers = sg.member_ids || [];
+                  const headNames = hasHead
+                    ? sg.head_ids.map(hid => members?.find(m => m.id === hid)?.name).filter(Boolean).join(', ')
+                    : '';
+                  const isExactMask = !hasHead && sgMembers.length === splitAmong.length && sgMembers.every(id => splitAmong.includes(id));
+                  const isHeadActive = hasHead && activeHeadSubgroupIds.includes(sg.id) && sgMembers.some(id => splitAmong.includes(id));
+                  const isActive = isExactMask || isHeadActive;
+                  return (
+                    <button
+                      key={sg.id}
+                      type="button"
+                      className={`btn btn-xs ${isActive ? 'btn-primary' : 'btn-ghost'}`}
+                      style={{ width: 'auto', borderRadius: 'var(--radius-full)', fontSize: '0.72rem', padding: '3px 10px' }}
+                      onClick={() => applySubgroupPreset(sg)}
+                      title={hasHead ? `${sg.label} — billed to ${headNames}` : `Quick select ${sg.label} (${sgMembers.length} members)`}
+                    >
+                      {hasHead ? `${sg.label} · → ${headNames}` : `${sg.label} (${sgMembers.length})`}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
             <div className="member-chips">
               {members?.map(m => {
                 const excluded = !includePayer && m.id === payerId;
@@ -625,7 +949,234 @@ function AddExpense({ members, expense, adapter, features = {}, actor, onClose, 
                 );
               })}
             </div>
+            {relevantHeadSubgroups.length > 0 && (
+              <div style={{ marginTop: 8, padding: '8px 10px', background: 'var(--surface2)', borderRadius: 'var(--radius-sm)', fontSize: '0.76rem' }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                  {relevantHeadSubgroups.map(sg => {
+                    const checked = activeHeadSubgroupIds.includes(sg.id);
+                    const headNames = (sg.head_ids || []).map(hid => members?.find(m => m.id === hid)?.name || '?').join(', ');
+                    const includedCount = (sg.member_ids || []).filter(mid => effectiveSplitAmong.includes(mid)).length;
+                    return (
+                      <label key={sg.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={e => {
+                            if (e.target.checked) {
+                              setActiveHeadSubgroupIds(prev => (prev.includes(sg.id) ? prev : [...prev, sg.id]));
+                            } else {
+                              setActiveHeadSubgroupIds(prev => prev.filter(id => id !== sg.id));
+                            }
+                          }}
+                        />
+                        <span>
+                          Charge <strong>{sg.label}</strong> ({includedCount} {includedCount === 1 ? 'person' : 'people'}) to <strong>{headNames}</strong>
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
+
+          {splitType === 'itemized' && (
+            <div className="form-group" style={{ background: 'var(--surface2)', borderRadius: 'var(--radius-sm)', padding: 12 }}>
+              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>
+                <div style={{ flex: 1, minWidth: 130 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                    <label className="form-label" style={{ fontSize: '0.74rem', marginBottom: 0 }}>
+                      Tax ({taxMode === 'pct' ? '%' : '$'})
+                    </label>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-xs"
+                      style={{ width: 'auto', padding: '1px 6px', fontSize: '0.68rem' }}
+                      onClick={() => setTaxMode(m => (m === 'pct' ? 'amt' : 'pct'))}
+                    >
+                      Use {taxMode === 'pct' ? '$' : '%'}
+                    </button>
+                  </div>
+                  {taxMode === 'pct' ? (
+                    <NumberInput step="0.01" min="0" max="100" placeholder="e.g. 8.875"
+                      value={taxRate} onChange={e => setTaxRate(e.target.value)} />
+                  ) : (
+                    <NumberInput step="0.01" min="0" placeholder="e.g. 4.84"
+                      value={taxAmount} onChange={e => setTaxAmount(e.target.value)} />
+                  )}
+                </div>
+                <div style={{ flex: 1, minWidth: 130 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                    <label className="form-label" style={{ fontSize: '0.74rem', marginBottom: 0 }}>
+                      Tip ({tipMode === 'pct' ? '%' : '$'})
+                    </label>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-xs"
+                      style={{ width: 'auto', padding: '1px 6px', fontSize: '0.68rem' }}
+                      onClick={() => setTipMode(m => (m === 'pct' ? 'amt' : 'pct'))}
+                    >
+                      Use {tipMode === 'pct' ? '$' : '%'}
+                    </button>
+                  </div>
+                  {tipMode === 'pct' ? (
+                    <NumberInput step="0.1" min="0" max="200" placeholder="e.g. 18"
+                      value={tipRate} onChange={e => setTipRate(e.target.value)} />
+                  ) : (
+                    <NumberInput step="0.01" min="0" placeholder="e.g. 12.00"
+                      value={tipAmount} onChange={e => setTipAmount(e.target.value)} />
+                  )}
+                </div>
+              </div>
+              {tipMode === 'pct' && (
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
+                  <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', alignSelf: 'center' }}>Quick tip:</span>
+                  {['0', '15', '18', '20'].map(pct => (
+                    <button
+                      key={pct}
+                      type="button"
+                      className={`btn btn-xs ${tipRate === pct ? 'btn-primary' : 'btn-ghost'}`}
+                      style={{ width: 'auto', padding: '2px 8px', fontSize: '0.72rem' }}
+                      onClick={() => setTipRate(pct)}
+                    >
+                      {pct}%
+                    </button>
+                  ))}
+                </div>
+              )}
+              <label className="form-label" style={{ fontSize: '0.74rem', marginBottom: 6 }}>
+                Pre-tax price per person <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>(supports + e.g. 14.5 + 6)</span>
+              </label>
+              {effectiveSplitAmong.map(id => {
+                const m = members?.find(m => m.id === id);
+                const rawVal = itemizedItems[id] || '';
+                const parsed = parseAmountExpression(rawVal);
+                const showSum = rawVal.includes('+') && Number.isFinite(parsed) && parsed > 0;
+                return (
+                  <div key={id} className="share-section" style={{ marginBottom: 6 }}>
+                    <span className="member-dot" style={{ background: m?.color }} />
+                    <span style={{ flex: 1, fontWeight: 500 }}>
+                      {m?.name}
+                      {showSum && <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginLeft: 5 }}>= ${parsed.toFixed(2)}</span>}
+                    </span>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      className="form-input"
+                      placeholder="0.00"
+                      style={{ width: 135, padding: '6px 10px', fontSize: '0.84rem' }}
+                      value={rawVal}
+                      onChange={e => setItemizedItems(prev => ({ ...prev, [id]: e.target.value }))}
+                    />
+                  </div>
+                );
+              })}
+
+              {/* Shared pre-tax items (e.g. appetizers, pitchers) */}
+              <div style={{ marginTop: 10, paddingTop: 8, borderTop: '1px solid var(--border)' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: sharedItems.length > 0 ? 8 : 0 }}>
+                  <span style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-dim)' }}>Shared items (pre-tax)</span>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-xs"
+                    style={{ width: 'auto' }}
+                    onClick={() => setSharedItems(prev => [...prev, { label: '', amount: '', member_ids: [...effectiveSplitAmong] }])}
+                  >
+                    + Add shared item
+                  </button>
+                </div>
+                {sharedItems.map((si, idx) => (
+                  <div key={idx} style={{
+                    padding: 8, marginBottom: 6, background: 'var(--surface, rgba(255,255,255,0.03))',
+                    borderRadius: 'var(--radius-sm)', border: '1px solid var(--border)',
+                  }}>
+                    <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 6 }}>
+                      <input
+                        className="form-input"
+                        style={{ flex: 1, padding: '5px 8px', fontSize: '0.8rem' }}
+                        placeholder="e.g. Nachos, Wine"
+                        value={si.label}
+                        onChange={e => setSharedItems(prev => prev.map((row, i) => i === idx ? { ...row, label: e.target.value } : row))}
+                      />
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        className="form-input"
+                        style={{ width: 92, padding: '5px 8px', fontSize: '0.8rem' }}
+                        placeholder="0.00"
+                        value={si.amount}
+                        onChange={e => setSharedItems(prev => prev.map((row, i) => i === idx ? { ...row, amount: e.target.value } : row))}
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-xs"
+                        style={{ width: 'auto', background: 'var(--red-dim)', color: 'var(--red)', padding: '3px 7px' }}
+                        onClick={() => setSharedItems(prev => prev.filter((_, i) => i !== idx))}
+                      >
+                        Remove
+                      </button>
+                    </div>
+                    <div className="member-chips" style={{ gap: 4 }}>
+                      {effectiveSplitAmong.map(mid => {
+                        const m = members?.find(mm => mm.id === mid);
+                        const selected = (si.member_ids || []).includes(mid);
+                        return (
+                          <span
+                            key={mid}
+                            className={`member-chip ${selected ? 'selected' : ''}`}
+                            style={{
+                              fontSize: '0.7rem', padding: '2px 7px', cursor: 'pointer',
+                              background: selected ? (m?.color || '#666') + '20' : 'var(--surface2)',
+                              borderColor: selected ? (m?.color || '#666') : 'transparent',
+                            }}
+                            onClick={() => setSharedItems(prev => prev.map((row, i) => {
+                              if (i !== idx) return row;
+                              const nextIds = (row.member_ids || []).includes(mid)
+                                ? row.member_ids.filter(x => x !== mid)
+                                : [...(row.member_ids || []), mid];
+                              return { ...row, member_ids: nextIds };
+                            }))}
+                          >
+                            {m?.name}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {itemizedSummary.subtotal > 0 && (
+                <div style={{ marginTop: 10, paddingTop: 8, borderTop: '1px solid var(--border)', fontSize: '0.78rem', color: 'var(--text-dim)', display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  <div>
+                    Subtotal: <strong style={{ color: 'var(--text)' }}>${itemizedSummary.subtotal.toFixed(2)}</strong>
+                    {' · '}Tax{taxMode === 'pct' ? ` (${itemizedSummary.taxRate}%)` : ''}: <strong style={{ color: 'var(--text)' }}>${itemizedSummary.taxAmt.toFixed(2)}</strong>
+                    {' · '}Tip{tipMode === 'pct' ? ` (${itemizedSummary.tipRate}%)` : ''}: <strong style={{ color: 'var(--text)' }}>${itemizedSummary.tipAmt.toFixed(2)}</strong>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
+                    <span>
+                      Computed total: <strong style={{ color: 'var(--text)' }}>${itemizedSummary.computedTotal.toFixed(2)}</strong>
+                      {parseFloat(amount) > 0 && Math.abs(parseFloat(amount) - itemizedSummary.computedTotal) >= 0.01 && (
+                        <span style={{ marginLeft: 6, color: 'var(--yellow, #eab308)' }}>
+                          (bill ${parseFloat(amount).toFixed(2)} — reconciled pro rata)
+                        </span>
+                      )}
+                    </span>
+                    {payers.length === 0 && (!parseFloat(amount) || Math.abs(parseFloat(amount) - itemizedSummary.computedTotal) >= 0.01) && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-xs"
+                        style={{ width: 'auto' }}
+                        onClick={() => setAmount(itemizedSummary.computedTotal.toFixed(2))}
+                      >
+                        Use ${itemizedSummary.computedTotal.toFixed(2)} as Amount
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           {splitType === 'shares' && effectiveSplitAmong.map(id => {
             const m = members?.find(m => m.id === id);
@@ -760,20 +1311,30 @@ function AddExpense({ members, expense, adapter, features = {}, actor, onClose, 
             );
           })}
 
-          {Object.keys(previewAndBreakdown.preview).length > 0 && (
+          {Object.keys(finalPreview).length > 0 && (
             <>
               <div className="form-group" style={{ background: 'var(--surface2)', borderRadius: 'var(--radius-sm)', padding: 12, marginTop: 4 }}>
-                <label className="form-label" style={{ fontSize: '0.72rem', marginBottom: 4 }}>Split preview</label>
-                {effectiveSplitAmong.map(id => {
+                <label className="form-label" style={{ fontSize: '0.72rem', marginBottom: 4 }}>
+                  Split preview
+                </label>
+                {Object.entries(finalPreview).map(([id, share]) => {
                   const m = members?.find(m => m.id === id);
-                  const share = previewAndBreakdown.preview[id];
-                  if (share === undefined) return null;
                   const pDays = splitType === 'nights' ? (daysInput[id] || []).filter(d => dayLabels.includes(d)).length : null;
+                  const preTax = splitType === 'itemized' ? parseAmountExpression(itemizedItems[id]) : null;
+                  const headedGroups = activeHeadSubgroups.filter(sg => (sg.head_ids || []).includes(id));
                   return (
                     <div key={id} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.84rem', padding: '2px 0' }}>
                       <span>
-                        <span className="member-dot" style={{ background: m?.color }} /> {m?.name}
+                        <span className="member-dot" style={{ background: m?.color }} /> {m?.name || id}
                         {pDays != null && pDays > 0 && <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginLeft: 4 }}>({pDays}d)</span>}
+                        {preTax > 0 && headedGroups.length === 0 && (
+                          <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginLeft: 4 }}>(pre-tax ${preTax.toFixed(2)})</span>
+                        )}
+                        {headedGroups.length > 0 && (
+                          <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginLeft: 4 }}>
+                            (covers {headedGroups.map(sg => sg.label).join(', ')})
+                          </span>
+                        )}
                       </span>
                       <span style={{ fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>${share.toFixed(2)}</span>
                     </div>
@@ -781,7 +1342,7 @@ function AddExpense({ members, expense, adapter, features = {}, actor, onClose, 
                 })}
                 <div style={{ borderTop: '1px solid var(--border)', marginTop: 6, paddingTop: 6, display: 'flex', justifyContent: 'space-between', fontWeight: 700, fontSize: '0.84rem' }}>
                   <span>Total</span>
-                  <span>${Object.values(previewAndBreakdown.preview).reduce((s, v) => s + v, 0).toFixed(2)}</span>
+                  <span>${Object.values(finalPreview).reduce((s, v) => s + v, 0).toFixed(2)}</span>
                 </div>
               </div>
 
@@ -826,6 +1387,29 @@ function AddExpense({ members, expense, adapter, features = {}, actor, onClose, 
             </>
           )}
 
+          <div style={{ margin: '10px 0 8px' }}>
+            <button
+              type="button"
+              className="btn btn-ghost btn-xs"
+              style={{ width: 'auto', padding: '4px 10px', fontSize: '0.76rem' }}
+              onClick={() => setShowDetails(v => !v)}
+            >
+              {showDetails ? '▾ Hide details' : '▸ More details'}
+              {!showDetails && (
+                <span style={{ color: 'var(--text-muted)', marginLeft: 6, fontWeight: 400 }}>
+                  {[
+                    category ? CATEGORY_MAP[category]?.label : null,
+                    notes.trim() ? 'Note' : null,
+                    pendingFiles.length > 0 ? `${pendingFiles.length} file${pendingFiles.length > 1 ? 's' : ''}` : null,
+                    date,
+                  ].filter(Boolean).join(' · ')}
+                </span>
+              )}
+            </button>
+          </div>
+
+          {showDetails && (
+            <>
           <div className="form-group">
             <label className="form-label">Category <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>(optional)</span></label>
             <div className="member-chips">
@@ -904,6 +1488,8 @@ function AddExpense({ members, expense, adapter, features = {}, actor, onClose, 
             <label className="form-label">Date</label>
             <input className="form-input" type="date" value={date} onChange={e => setDate(e.target.value)} />
           </div>
+            </>
+          )}
 
           <button className="btn btn-primary" type="submit" disabled={loading} style={{ marginTop: 4 }}>
             {loading ? 'Saving...' : isEditing ? 'Update Expense' : 'Add Expense'}

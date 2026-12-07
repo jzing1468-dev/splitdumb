@@ -100,6 +100,16 @@ const SCHEMA = `
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
   CREATE INDEX IF NOT EXISTS idx_attachments_expense ON attachments(expense_id);
+
+  CREATE TABLE IF NOT EXISTS subgroups (
+    id TEXT PRIMARY KEY,
+    group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+    label TEXT NOT NULL,
+    member_ids TEXT NOT NULL,
+    head_ids TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE INDEX IF NOT EXISTS idx_subgroups_group ON subgroups(group_id);
 `;
 
 // Durable snapshot: write to a temp file, fsync, then atomically rename over
@@ -260,6 +270,14 @@ async function init() {
   // Migration: add shares_data column to store raw share counts
   try {
     db.run('ALTER TABLE expenses ADD COLUMN shares_data TEXT');
+  } catch (e) { /* Column already exists */ }
+
+  // Migration: add itemized_data and subgroup_data columns
+  try {
+    db.run('ALTER TABLE expenses ADD COLUMN itemized_data TEXT');
+  } catch (e) { /* Column already exists */ }
+  try {
+    db.run('ALTER TABLE expenses ADD COLUMN subgroup_data TEXT');
   } catch (e) { /* Column already exists */ }
 
   // Migration: add profile columns to members for payment methods

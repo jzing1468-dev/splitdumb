@@ -124,6 +124,9 @@ function Group() {
     deleteExpense: async (id) => api.deleteExpense(code, id),
     addMember: async (name) => api.addMember(code, name),
     editMember: async (id, data) => api.editMember(code, id, data),
+    addSubgroup: async (data) => api.addSubgroup(code, data),
+    updateSubgroup: async (id, data) => api.updateSubgroup(code, id, data),
+    deleteSubgroup: async (id) => api.deleteSubgroup(code, id),
     addSettlement: async (data) => api.addSettlement(code, data),
     confirmSettlement: async (id) => api.confirmSettlement(code, id, 'confirmed'),
     disputeSettlement: async (id) => api.confirmSettlement(code, id, 'disputed'),
@@ -181,6 +184,7 @@ function Group() {
     <GroupPage
       group={normalizedGroup}
       members={normalizedMembers}
+      subgroups={group.subgroups || []}
       expenses={normalizedExpenses}
       settlements={normalizedSettlements}
       notes={normalizedNotes}

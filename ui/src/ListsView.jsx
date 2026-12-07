@@ -17,7 +17,7 @@ import { useState, useRef } from 'react';
 
 const KIND_LABELS = { bring: 'Bring', buy: 'Buy', checkout: 'Checkout' };
 
-function ListsView({ info, members = [], adapter, onInfoPatch, onRefreshInfo, askConfirm }) {
+function ListsView({ info, members = [], adapter, onInfoPatch, onRefreshInfo, askConfirm, onLogExpense }) {
   const lists = info?.lists || [];
   const [newList, setNewList] = useState(null);      // { title, kind }
   const [editingListId, setEditingListId] = useState(null);
@@ -276,6 +276,16 @@ function ListsView({ info, members = [], adapter, onInfoPatch, onRefreshInfo, as
                         onChange={() => toggleDone(it, l.id)}
                       />
                       <label htmlFor={`ns-item-${it.id}`} className="ns-item-text">{it.text}</label>
+                      {l.kind === 'buy' && it.done && onLogExpense && (
+                        <button
+                          type="button"
+                          className="btn btn-xs"
+                          style={{ width: 'auto', background: 'var(--accent-soft)', color: 'var(--accent-text)', borderRadius: '999px', whiteSpace: 'nowrap' }}
+                          onClick={() => onLogExpense(it.text)}
+                        >
+                          Log expense →
+                        </button>
+                      )}
                       <select
                         className="form-input ns-item-assignee"
                         aria-label={`Assignee for "${it.text}"`}

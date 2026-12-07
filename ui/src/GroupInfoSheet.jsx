@@ -30,16 +30,19 @@ import TravelPlansView from './TravelPlansView';
 import ListsView from './ListsView';
 
 const SECTIONS = [
-  { key: 'stay', label: 'Stay' },
-  { key: 'arrivals', label: 'Arrivals' },
-  { key: 'lists', label: 'Lists' },
   { key: 'notes', label: 'Notes' },
+  { key: 'stay', label: 'Stay' },
+  { key: 'lists', label: 'Lists' },
+  { key: 'arrivals', label: 'Arrivals' },
 ];
 
-function GroupInfoSheet({ open, onClose, info, loading, error, notes = [], members = [], actor, adapter, onRefresh, onRefreshInfo }) {
-  const [section, setSection] = useState('stay');
+function GroupInfoSheet({ open, onClose, info, loading, error, notes = [], members = [], actor, adapter, onRefresh, onRefreshInfo, inline = false, onLogExpense }) {
+  const [section, setSection] = useState(inline ? 'notes' : 'stay');
   const [localInfo, setLocalInfo] = useState(null);
   const [confirmState, setConfirmState] = useState(null);
+  const [quickNoteText, setQuickNoteText] = useState('');
+  const [quickSaving, setQuickSaving] = useState(false);
+  const [quickError, setQuickError] = useState('');
 
   const navRef = useRef(null);
   const openerRef = useRef(null);
@@ -79,15 +82,15 @@ function GroupInfoSheet({ open, onClose, info, loading, error, notes = [], membe
   };
 
   useEffect(() => {
-    if (!open) return undefined;
+    if (!open || inline) return undefined;
     const onKey = (e) => { if (e.key === 'Escape') escapeRef.current(e); };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [open]);
+  }, [open, inline]);
 
-  // Focus: into the section nav on open, back to the opener on close
+  // Focus: into the section nav on open, back to the opener on close (sheet mode only)
   useEffect(() => {
-    if (!open) return undefined;
+    if (!open || inline) return undefined;
     if (!openerRef.current && document.activeElement instanceof HTMLElement) {
       openerRef.current = document.activeElement;
     }
@@ -97,17 +100,159 @@ function GroupInfoSheet({ open, onClose, info, loading, error, notes = [], membe
       openerRef.current?.focus?.();
       openerRef.current = null;
     };
-  }, [open]);
+  }, [open, inline]);
 
   const noDataYet = data == null;
   const showSkeleton = open && noDataYet && loading && !infoError;
   const showLoadError = open && noDataYet && infoError;
 
+  const handleQuickJot = async (ev) => {
+    ev.preventDefault();
+    const text = quickNoteText.trim();
+    if (!text || !adapter?.addNote || quickSaving) return;
+    setQuickSaving(true);
+    setQuickError('');
+    try {
+      const firstLine = text.split('\n')[0].slice(0, 50);
+      await adapter.addNote({ title: firstLine, body: text, pinned: false });
+      setQuickNoteText('');
+      if (onRefresh) onRefresh();
+    } catch (err) {
+      setQuickError(err?.message || 'Failed to save note');
+    }
+    finally { setQuickSaving(false); }
+  };
+
+  const createTemplateNote = async (title, body) => {
+    if (!adapter?.addNote || quickSaving) return;
+    setQuickSaving(true);
+    setQuickError('');
+    try {
+      await adapter.addNote({ title, body, pinned: false });
+      if (onRefresh) onRefresh();
+    } catch (err) {
+      setQuickError(err?.message || 'Failed to create template note');
+    }
+    finally { setQuickSaving(false); }
+  };
+
+  const innerBody = (
+    <>
+      {showSkeleton && (
+        <div className="ns-skeleton-block" aria-label="Loading group info">
+          <div className="skeleton skeleton-line w-60" style={{ height: 20 }} />
+          <div className="skeleton skeleton-line w-40" style={{ height: 14 }} />
+          <div className="skeleton skeleton-line w-80" style={{ height: 14 }} />
+        </div>
+      )}
+      {showLoadError && (
+        <div className="empty-state">
+          <span className="icon" style={{ color: 'var(--text-muted)' }}>⚠️</span>
+          <p role="alert">{infoError}</p>
+          <button type="button" className="btn btn-ghost btn-xs" style={{ marginTop: 8 }} onClick={() => { onRefreshInfo?.(); }}>
+            Retry
+          </button>
+        </div>
+      )}
+      {!noDataYet && (
+        <>
+          <div hidden={section !== 'stay'}>
+            <StayView info={data} adapter={adapter} onInfoPatch={setLocalInfo} onRefreshInfo={onRefreshInfo} askConfirm={askConfirm} />
+          </div>
+          <div hidden={section !== 'arrivals'}>
+            <TravelPlansView info={data} members={members} adapter={adapter} onInfoPatch={setLocalInfo} onRefreshInfo={onRefreshInfo} askConfirm={askConfirm} />
+          </div>
+          <div hidden={section !== 'lists'}>
+            <ListsView info={data} members={members} adapter={adapter} onInfoPatch={setLocalInfo} onRefreshInfo={onRefreshInfo} askConfirm={askConfirm} onLogExpense={onLogExpense} />
+          </div>
+        </>
+      )}
+      {Boolean(open) && section === 'notes' && adapter?.addNote && (
+        <div style={{ marginBottom: 14 }}>
+          {quickError && <div className="error" style={{ margin: '0 0 8px' }} role="alert">{quickError}</div>}
+          <form onSubmit={handleQuickJot} style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8 }}>
+            <input
+              className="form-input"
+              style={{ flex: 1, padding: '8px 12px', fontSize: '0.84rem' }}
+              placeholder="Jot a quick note, door code, or paste a link..."
+              value={quickNoteText}
+              onChange={e => setQuickNoteText(e.target.value)}
+            />
+            <button type="submit" className="btn btn-primary btn-xs" style={{ width: 'auto', padding: '7px 12px' }} disabled={quickSaving || !quickNoteText.trim()}>
+              {quickSaving ? 'Saving...' : '+ Note'}
+            </button>
+          </form>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+            <span>Templates:</span>
+            <button type="button" className="btn btn-ghost btn-xs" style={{ padding: '2px 8px' }} disabled={quickSaving}
+              onClick={() => createTemplateNote('Trip Itinerary', '# Day 1\n- [ ] Check-in & drop bags\n- [ ] Dinner\n\n# Day 2\n- [ ] Morning activity\n- [ ] Lunch')}>
+              + Itinerary
+            </button>
+            <button type="button" className="btn btn-ghost btn-xs" style={{ padding: '2px 8px' }} disabled={quickSaving}
+              onClick={() => createTemplateNote('Food & Coffee Spots', '- **Breakfast**: \n- **Lunch**: \n- **Dinner**: ')}>
+              + Food list
+            </button>
+            <button type="button" className="btn btn-ghost btn-xs" style={{ padding: '2px 8px' }} disabled={quickSaving}
+              onClick={() => createTemplateNote('House, Wi-Fi & Parking', '- **Door code**: \n- **Wi-Fi**: \n- **Parking**: ')}>
+              + House / Wi-Fi
+            </button>
+          </div>
+        </div>
+      )}
+      <NotesWorkspace
+        ref={workspaceRef}
+        active={Boolean(open) && section === 'notes'}
+        notes={notes}
+        members={members}
+        actor={actor}
+        adapter={adapter}
+        onRefresh={onRefresh}
+        onEscapeBottom={() => setSection('stay')}
+        onCloseRequest={onClose}
+      />
+      {confirmState && (
+        <ConfirmDialog
+          title={confirmState.title}
+          message={confirmState.message}
+          confirmLabel={confirmState.confirmLabel}
+          onConfirm={async () => {
+            const action = confirmState.action;
+            setConfirmState(null);
+            await action();
+          }}
+          onClose={() => setConfirmState(null)}
+        />
+      )}
+    </>
+  );
+
+  if (inline) {
+    return (
+      <div className="shell-inline-trip" hidden={!open}>
+        <div className="shell-subnav" role="tablist" aria-label="Trip sections">
+          {SECTIONS.map(s => (
+            <button
+              key={s.key}
+              type="button"
+              role="tab"
+              aria-label={s.label}
+              aria-selected={section === s.key}
+              className={`shell-subnav-btn${section === s.key ? ' active' : ''}`}
+              onClick={() => setSection(s.key)}
+            >
+              {s.label}
+              {s.key === 'notes' && notes.length > 0 ? ` (${notes.length})` : ''}
+            </button>
+          ))}
+        </div>
+        {innerBody}
+      </div>
+    );
+  }
+
   return (
     <>
       {open && <div className="ns-scrim" onClick={requestCloseSheet} />}
-      {/* Stays in the DOM (hidden) while closed so the mounted NotesWorkspace
-          keeps view state and unsaved drafts across open/close. */}
       <div className="ns-sheet ns-sheet-wide" role="dialog" aria-label="Group info" hidden={!open}>
         <div className="ns-sheet-head">
           <nav className="ns-nav" aria-label="Group info sections">
@@ -129,61 +274,7 @@ function GroupInfoSheet({ open, onClose, info, loading, error, notes = [], membe
           )}
         </div>
         <div className="ns-sheet-body">
-          {showSkeleton && (
-            <div className="ns-skeleton-block" aria-label="Loading group info">
-              <div className="skeleton skeleton-line w-60" style={{ height: 20 }} />
-              <div className="skeleton skeleton-line w-40" style={{ height: 14 }} />
-              <div className="skeleton skeleton-line w-80" style={{ height: 14 }} />
-            </div>
-          )}
-          {showLoadError && (
-            <div className="empty-state">
-              <span className="icon" style={{ color: 'var(--text-muted)' }}>⚠️</span>
-              <p role="alert">{infoError}</p>
-              <button type="button" className="btn btn-ghost btn-xs" style={{ marginTop: 8 }} onClick={() => { onRefreshInfo?.(); }}>
-                Retry
-              </button>
-            </div>
-          )}
-          {!noDataYet && (
-            <>
-              {/* Keep section editors mounted so navigation never discards drafts. */}
-              <div hidden={section !== 'stay'}>
-                <StayView info={data} adapter={adapter} onInfoPatch={setLocalInfo} onRefreshInfo={onRefreshInfo} askConfirm={askConfirm} />
-              </div>
-              <div hidden={section !== 'arrivals'}>
-                <TravelPlansView info={data} members={members} adapter={adapter} onInfoPatch={setLocalInfo} onRefreshInfo={onRefreshInfo} askConfirm={askConfirm} />
-              </div>
-              <div hidden={section !== 'lists'}>
-                <ListsView info={data} members={members} adapter={adapter} onInfoPatch={setLocalInfo} onRefreshInfo={onRefreshInfo} askConfirm={askConfirm} />
-              </div>
-            </>
-          )}
-          {/* Always mounted: notes view state and drafts survive section switches */}
-          <NotesWorkspace
-            ref={workspaceRef}
-            active={Boolean(open) && section === 'notes'}
-            notes={notes}
-            members={members}
-            actor={actor}
-            adapter={adapter}
-            onRefresh={onRefresh}
-            onEscapeBottom={() => setSection('stay')}
-            onCloseRequest={onClose}
-          />
-          {confirmState && (
-            <ConfirmDialog
-              title={confirmState.title}
-              message={confirmState.message}
-              confirmLabel={confirmState.confirmLabel}
-              onConfirm={async () => {
-                const action = confirmState.action;
-                setConfirmState(null);
-                await action();
-              }}
-              onClose={() => setConfirmState(null)}
-            />
-          )}
+          {innerBody}
         </div>
       </div>
     </>

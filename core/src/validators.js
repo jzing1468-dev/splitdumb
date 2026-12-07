@@ -308,3 +308,30 @@ export function validateListItemPatch(data) {
     checkIdOrNull(d, 'assignee_id', 'List item assignee') || checkItemDone(d);
   return err;
 }
+
+// Subgroup profile: { label (required 1-50 chars), member_ids (non-empty string[]), head_ids? (string[]) }
+export function validateSubgroup(data) {
+  const d = asObject(data);
+  if (typeof d.label !== 'string' || d.label.trim().length === 0 || d.label.trim().length > 50) {
+    return 'Subgroup label must be 1-50 characters';
+  }
+  if (!Array.isArray(d.member_ids) || d.member_ids.length === 0) {
+    return 'Subgroup must include at least one member';
+  }
+  for (const id of d.member_ids) {
+    if (typeof id !== 'string' || id.trim().length === 0) {
+      return 'Subgroup member IDs must be non-empty strings';
+    }
+  }
+  if (d.head_ids !== undefined) {
+    if (!Array.isArray(d.head_ids)) {
+      return 'Subgroup head_ids must be an array';
+    }
+    for (const id of d.head_ids) {
+      if (typeof id !== 'string' || id.trim().length === 0) {
+        return 'Subgroup head IDs must be non-empty strings';
+      }
+    }
+  }
+  return null;
+}

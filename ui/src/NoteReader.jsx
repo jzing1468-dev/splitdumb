@@ -29,18 +29,58 @@ function linkEnd(part) {
   return end;
 }
 
-function renderBody(body) {
-  // split() with a capture group alternates plain text / URL parts.
-  return String(body || '')
+function renderInline(text) {
+  // First linkify safe http(s) URLs, then render **bold** spans safely in plain text chunks.
+  return String(text || '')
     .split(URL_RE)
     .map((part, i) => {
-      if (i % 2 === 0) return part;
-      // Sentence punctuation and unbalanced wrappers are text, not URL data.
-      // Balanced parentheses inside a URL (e.g. wiki paths) remain intact.
-      const end = linkEnd(part);
-      const url = part.slice(0, end);
-      return [<a key={i} href={url} target="_blank" rel="noopener noreferrer">{url}</a>, part.slice(end)];
+      if (i % 2 === 1) {
+        const end = linkEnd(part);
+        const url = part.slice(0, end);
+        return [<a key={`u-${i}`} href={url} target="_blank" rel="noopener noreferrer">{url}</a>, part.slice(end)];
+      }
+      return part.split(/(\*\*[^*]+\*\*)/g).map((seg, j) => {
+        if (seg.startsWith('**') && seg.endsWith('**') && seg.length > 4) {
+          return <strong key={`b-${i}-${j}`}>{seg.slice(2, -2)}</strong>;
+        }
+        return seg;
+      });
     });
+}
+
+function renderBody(body) {
+  const lines = String(body || '').split('\n');
+  return lines.map((line, idx) => {
+    const heading = line.match(/^#{1,3}\s+(.*)$/);
+    if (heading) {
+      return (
+        <div key={idx} style={{ fontWeight: 700, fontSize: '0.96rem', marginTop: idx > 0 ? 10 : 0, marginBottom: 4, color: 'var(--text)' }}>
+          {renderInline(heading[1])}
+        </div>
+      );
+    }
+    const check = line.match(/^\s*[-*]\s+\[([ xX])\]\s+(.*)$/);
+    if (check) {
+      const done = check[1].toLowerCase() === 'x';
+      return (
+        <div key={idx} style={{ display: 'flex', alignItems: 'flex-start', gap: 6, margin: '3px 0', textDecoration: done ? 'line-through' : 'none', opacity: done ? 0.65 : 1 }}>
+          <span>{done ? '☑' : '☐'}</span>
+          <span>{renderInline(check[2])}</span>
+        </div>
+      );
+    }
+    const bullet = line.match(/^\s*[-•]\s+(.*)$/);
+    if (bullet) {
+      return (
+        <div key={idx} style={{ display: 'flex', alignItems: 'flex-start', gap: 6, margin: '2px 0', paddingLeft: 4 }}>
+          <span>•</span>
+          <span>{renderInline(bullet[1])}</span>
+        </div>
+      );
+    }
+    if (line.trim() === '') return <div key={idx} style={{ height: 8 }} />;
+    return <div key={idx}>{renderInline(line)}</div>;
+  });
 }
 
 function NoteReader({ note, onBack, onEdit, onTogglePin, onDelete }) {

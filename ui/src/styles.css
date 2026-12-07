@@ -2533,3 +2533,470 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
   .ns-stay-label { flex-basis: 100%; }
   .ns-stay-row-actions { margin-left: 0; }
 }
+
+
+/* ── Mobile UX polish & floating Add Expense CTA ── */
+.side-section-toggle {
+  display: none;
+  width: 100%;
+  background: none;
+  border: none;
+  color: var(--text-dim);
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 6px 2px;
+  cursor: pointer;
+  justify-content: space-between;
+  align-items: center;
+}
+.mobile-only-chevron {
+  display: none;
+}
+@media (max-width: 860px) {
+  .side-section-toggle {
+    display: flex;
+  }
+  .mobile-only-chevron {
+    display: inline;
+  }
+  .mobile-collapsed {
+    display: none !important;
+  }
+}
+.fab-add-expense {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 40;
+  padding: 11px 18px;
+  border-radius: 999px;
+  border: none;
+  background: var(--primary);
+  color: #fff;
+  font-weight: 600;
+  font-size: 0.88rem;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  cursor: pointer;
+  transition: transform 0.12s ease, opacity 0.12s ease;
+}
+.fab-add-expense:hover {
+  transform: translateY(-1px);
+  opacity: 0.95;
+}
+.page {
+  padding-bottom: 84px;
+}
+
+
+/* ══════════════════════════════════════════════════════════════════
+   Focused App Shell + Light/Dark Theme System
+   ══════════════════════════════════════════════════════════════════ */
+
+:root {
+  --bg: #f8fafc;
+  --surface: #ffffff;
+  --surface2: #f1f5f9;
+  --surface3: #e2e8f0;
+  --border: #e2e8f0;
+  --border-light: rgba(15, 23, 42, 0.05);
+  --border-strong: #cbd5e1;
+  --text: #0f172a;
+  --text-dim: #475569;
+  --text-muted: #94a3b8;
+  --primary: #0f172a;
+  --primary-hover: #1e293b;
+  --primary-dim: rgba(79, 70, 229, 0.10);
+  --primary-fg: #ffffff;
+  --accent: #4f46e5;
+  --accent-soft: #eef2ff;
+  --accent-text: #4338ca;
+  --green: #059669;
+  --green-dim: rgba(5, 150, 105, 0.12);
+  --red: #e11d48;
+  --red-dim: #fff1f2;
+  --dock-bg: rgba(255, 255, 255, 0.94);
+}
+
+[data-theme="dark"] {
+  --bg: #09090b;
+  --bg-warm: #09090b;
+  --surface: #141418;
+  --surface2: #1e1e24;
+  --surface3: #27272f;
+  --border: rgba(255, 255, 255, 0.09);
+  --border-light: rgba(255, 255, 255, 0.05);
+  --border-strong: rgba(255, 255, 255, 0.18);
+  --text: #fafafa;
+  --text-dim: #a1a1aa;
+  --text-muted: #71717a;
+  --primary: #2dd4bf;
+  --primary-hover: #14b8a6;
+  --primary-dim: rgba(45, 212, 191, 0.14);
+  --primary-fg: #09090b;
+  --accent: #2dd4bf;
+  --accent-soft: rgba(45, 212, 191, 0.14);
+  --accent-text: #5eead4;
+  --green: #2dd4bf;
+  --green-dim: rgba(45, 212, 191, 0.14);
+  --red: #fb7185;
+  --red-dim: rgba(251, 113, 133, 0.14);
+  --amber: #fbbf24;
+  --amber-dim: rgba(251, 191, 36, 0.14);
+  --dock-bg: rgba(9, 9, 11, 0.94);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 6px 20px rgba(0, 0, 0, 0.45);
+  --shadow-lg: 0 14px 36px rgba(0, 0, 0, 0.6);
+  color-scheme: dark;
+}
+
+[data-theme="dark"] .btn-primary {
+  color: var(--primary-fg);
+}
+[data-theme="dark"] input[type="date"] {
+  color-scheme: dark;
+}
+
+.shell-page {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 0 16px 104px;
+}
+
+.shell-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 18px 0 12px;
+}
+.shell-topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+  flex-wrap: wrap;
+}
+.shell-title {
+  font-size: 1.15rem;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  color: var(--text);
+  margin: 0;
+}
+.shell-code-pill {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.shell-code-pill:hover {
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+.shell-topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.shell-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-size: 0.76rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+.shell-pill-btn:hover {
+  border-color: var(--border-strong);
+  background: var(--surface2);
+}
+
+.shell-balance-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 6px 0 16px;
+}
+.shell-balance-label {
+  font-size: 0.8rem;
+  color: var(--text-dim);
+  font-weight: 500;
+}
+.shell-balance-amt {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 2.45rem;
+  font-weight: 800;
+  letter-spacing: -0.04em;
+  line-height: 1.06;
+  margin-top: 2px;
+}
+.shell-balance-sub {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  margin-top: 4px;
+}
+
+.shell-trip-strip {
+  width: 100%;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 11px 14px;
+  margin-bottom: 16px;
+  cursor: pointer;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.shell-trip-strip:hover {
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-sm);
+}
+.shell-trip-badge {
+  font-size: 0.64rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  flex-shrink: 0;
+}
+
+.shell-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  overflow: hidden;
+  box-shadow: var(--shadow-sm);
+}
+
+.shell-quick-add {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 10px 12px;
+  margin-bottom: 14px;
+  box-shadow: var(--shadow-sm);
+}
+.shell-quick-add-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.shell-qa-input {
+  flex: 1;
+  min-width: 140px;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 0.88rem;
+  padding: 6px 4px;
+  outline: none;
+  font-family: var(--font);
+}
+.shell-qa-input::placeholder {
+  color: var(--text-muted);
+}
+.shell-qa-amt {
+  width: 88px;
+  border: 1px solid var(--border);
+  background: var(--surface2);
+  color: var(--text);
+  font-size: 0.88rem;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  padding: 6px 10px;
+  border-radius: 10px;
+  outline: none;
+}
+.shell-qa-amt:focus {
+  border-color: var(--accent);
+}
+.shell-qa-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  font-size: 0.75rem;
+}
+
+.shell-cat-circle {
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.76rem;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.shell-dock {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 60;
+  background: var(--dock-bg);
+  border-top: 1px solid var(--border);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+.shell-dock-inner {
+  max-width: 720px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  padding: 8px 12px calc(10px + env(safe-area-inset-bottom, 0px));
+}
+.shell-dock-tab {
+  background: none;
+  border: none;
+  padding: 6px 10px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: color 0.15s;
+}
+.shell-dock-tab.active {
+  color: var(--text);
+}
+.shell-dock-plus {
+  width: 46px;
+  height: 46px;
+  margin-top: -22px;
+  border-radius: 999px;
+  border: none;
+  background: var(--primary);
+  color: var(--primary-fg);
+  font-size: 1.5rem;
+  font-weight: 600;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.24);
+  transition: transform 0.12s ease;
+}
+.shell-dock-plus:hover {
+  transform: translateY(-1px);
+}
+.shell-dock-plus:active {
+  transform: scale(0.95);
+}
+
+.shell-subnav {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  margin-bottom: 14px;
+}
+.shell-subnav-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 7px 6px;
+  border-radius: 9px;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+.shell-subnav-btn.active {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-sm);
+}
+
+.shell-inline-trip {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 16px;
+}
+.shell-inline-trip .ns-reader,
+.shell-inline-trip .ns-index,
+.shell-inline-trip .ns-editor {
+  padding: 0;
+}
+
+
+/* ── QA fixes: Dark-mode contrast, inline sticky action offset, mobile topbar wrap ── */
+.shell-topbar {
+  flex-wrap: wrap;
+}
+.shell-inline-trip .ns-reader-actions,
+.shell-inline-trip .ns-sticky-actions {
+  bottom: 66px;
+  z-index: 20;
+  background: var(--surface);
+}
+[data-theme="dark"] .ns-row.pinned,
+[data-theme="dark"] .ns-row:hover,
+[data-theme="dark"] .ns-note.pinned,
+[data-theme="dark"] .ns-stay-pre {
+  background: var(--surface2);
+  color: var(--text);
+}
+[data-theme="dark"] .ns-kind {
+  background: var(--surface2);
+  color: var(--text-dim);
+  border-color: var(--border);
+}
+[data-theme="dark"] .ns-kind-bring {
+  background: rgba(251, 191, 36, 0.16);
+  color: #fcd34d;
+}
+[data-theme="dark"] .ns-kind-buy {
+  background: rgba(56, 189, 248, 0.16);
+  color: #7dd3fc;
+}
+[data-theme="dark"] .ns-kind-checkout {
+  background: rgba(167, 139, 250, 0.16);
+  color: #c4b5fd;
+}
+[data-theme="dark"] .ns-status-arrived {
+  background: rgba(45, 212, 191, 0.16);
+  color: #5eead4;
+}
+[data-theme="dark"] .ns-nav-pill.active {
+  color: var(--primary-fg);
+}
