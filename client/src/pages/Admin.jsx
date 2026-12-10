@@ -52,7 +52,7 @@ function Admin() {
 
   useEffect(() => {
     api.me().then(user => {
-      if (user?.role === 'admin') {
+      if (user?.role === 'admin' || user?.role === 'group_admin') {
         setAuthUser(user);
         loadGroups();
       } else {
@@ -135,7 +135,9 @@ function Admin() {
       if (filterTab === 'active' && g.is_archived) return false;
       if (filterTab === 'archived' && !g.is_archived) return false;
       if (!q) return true;
-      return (g.name || '').toLowerCase().includes(q) || (g.code || '').toLowerCase().includes(q);
+      return (g.name || '').toLowerCase().includes(q)
+        || (g.code || '').toLowerCase().includes(q)
+        || (g.owner_username || '').toLowerCase().includes(q);
     });
   }, [groups, filterTab, search]);
 
@@ -165,9 +167,19 @@ function Admin() {
       <div className="shell-topbar">
         <div className="shell-topbar-left">
           <h1 className="shell-title">{t('admin.title')}</h1>
-          <span className="admin-user-pill">{authUser.username}</span>
+          <span className="admin-user-pill">
+            {authUser.username} · {t(`role.${authUser.role}`) || authUser.role}
+          </span>
         </div>
-        <div className="shell-topbar-right">
+        <div className="shell-topbar-right" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          {authUser.role === 'admin' && (
+            <a href={`${AUTH_SERVICE}/users`} className="btn btn-secondary btn-xs" style={{ textDecoration: 'none' }}>
+              {t('admin.users')}
+            </a>
+          )}
+          <a href={`${AUTH_SERVICE}/settings`} className="btn btn-secondary btn-xs" style={{ textDecoration: 'none' }}>
+            {t('admin.account')}
+          </a>
           <button
             type="button"
             className={`btn btn-xs ${showCreate ? 'btn-secondary' : 'btn-primary'}`}
@@ -289,6 +301,12 @@ function Admin() {
 
                 <div className="admin-group-meta">
                   <code className="admin-code">{g.code}</code>
+                  {authUser.role === 'admin' && g.owner_username && (
+                    <>
+                      <span>·</span>
+                      <span>{t('admin.owner', { owner: g.owner_username })}</span>
+                    </>
+                  )}
                   <span>·</span>
                   <span>{t('admin.membersCount', { count: g.member_count || 0 })}</span>
                   <span>·</span>
@@ -475,6 +493,7 @@ function Admin() {
                 </button>
               </div>
 
+              {managedGroup.can_delete !== false && (
               <div className="admin-manage-row">
                 <div className="admin-manage-info">
                   <div className="admin-manage-label">{t('admin.deleteGroup')}</div>
@@ -505,6 +524,7 @@ function Admin() {
                   {t('common.delete')}
                 </button>
               </div>
+              )}
             </div>
           </div>
         </div>

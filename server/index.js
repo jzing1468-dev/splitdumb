@@ -3,8 +3,9 @@ const cors = require('cors');
 const { v4: uuidv4 } = require('uuid');
 const {
   COOKIE_NAME, ACCESS_COOKIE_NAME, AUTH_SERVICE,
-  requireAdmin, requireAuth, parseCookies, verifySession,
-  getAdminSession, mergeGroupAccessMap, signGroupAccessCookie,
+  requireAdmin, requireAdminCapable, requireAuth, parseCookies, verifySession,
+  getSessionUser, getAdminSession, isMaster, isAdminCapable,
+  mergeGroupAccessMap, signGroupAccessCookie,
   verifyGroupAccessCookie, buildAccessCookieHeader,
 } = require('./auth');
 const { init: initDb, prepare, exec: execDb, saveDb, markDirty } = require('./db');
@@ -172,21 +173,56 @@ function computeExpiresAt(group) {
   return new Date(baseMs + ARCHIVE_INACTIVITY_DAYS * 86400_000).toISOString();
 }
 
-async function isAdminRequest(req) {
-  return Boolean(await getAdminSession(req));
+function getGroupAdminRole(groupId, username) {
+  if (!groupId || !username) return null;
+  const row = getOnce('SELECT role FROM group_admins WHERE group_id = ? AND username = ?', groupId, username);
+  return row ? row.role : null;
+}
+
+function getGroupOwnerUsername(groupId) {
+  if (!groupId) return null;
+  const row = getOnce(
+    "SELECT username FROM group_admins WHERE group_id = ? ORDER BY CASE WHEN role = 'owner' THEN 0 ELSE 1 END, created_at ASC LIMIT 1",
+    groupId
+  );
+  return row ? row.username : null;
+}
+
+function canManageGroup(user, group) {
+  if (!user || !group) return false;
+  if (isMaster(user)) return true;
+  if (!isAdminCapable(user)) return false;
+  return Boolean(getGroupAdminRole(group.id, user.username));
+}
+
+function canDeleteGroup(user, group) {
+  if (!user || !group) return false;
+  if (isMaster(user)) return true;
+  if (!isAdminCapable(user)) return false;
+  return getGroupAdminRole(group.id, user.username) === 'owner';
+}
+
+function requireGroupManager(req, res, next) {
+  if (req.isAdmin && req.user && canManageGroup(req.user, req.group)) return next();
+  return res.status(403).json({ error: 'Group admin access required' });
+}
+
+function requireGroupOwnerOrMaster(req, res, next) {
+  if (req.user && canDeleteGroup(req.user, req.group)) return next();
+  return res.status(403).json({ error: 'Only the group owner or master admin can delete this group' });
 }
 
 async function requireActorOrAdmin(req, group) {
-  if (req.isAdmin || await getAdminSession(req)) return { ok: true, isAdmin: true };
+  if (req.isAdmin) return { ok: true, isAdmin: true };
   const { error } = requireActorMember(req, group);
   if (error) return { ok: false, isAdmin: false, error: 'Group member or admin access required' };
   return { ok: true, isAdmin: false };
 }
 
-function sanitizeGroup(group, { isAdmin = false } = {}) {
+function sanitizeGroup(group, { isAdmin = false, canDelete = false, ownerUsername = undefined } = {}) {
   const { admin_token, passcode, ...rest } = group;
   const inviteEnabled = Boolean(group.invite_enabled);
-  return {
+  const out = {
     ...rest,
     invite_token: (isAdmin || inviteEnabled) ? (group.invite_token ?? null) : null,
     invite_enabled: inviteEnabled,
@@ -197,19 +233,39 @@ function sanitizeGroup(group, { isAdmin = false } = {}) {
     archived_at: normalizeDbTime(group.archived_at ?? null),
     is_archived: isGroupArchived(group),
     expires_at: computeExpiresAt(group),
+    can_manage: Boolean(isAdmin),
+    can_delete: Boolean(canDelete),
   };
+  if (ownerUsername !== undefined) {
+    out.owner_username = ownerUsername;
+  }
+  return out;
 }
 
 async function requireGroupAccess(req, res, next) {
-  const admin = await getAdminSession(req);
-  if (admin) {
+  const sessionUser = await getSessionUser(req);
+  if (isMaster(sessionUser)) {
     const group = getGroupByCode(req.params.code);
     if (!group) return res.status(404).json({ error: 'Group not found' });
-    req.user = admin;
+    req.user = sessionUser;
     req.isAdmin = true;
+    req.canDelete = true;
     req.group = group;
     req.groupArchived = isGroupArchived(group);
     return next();
+  }
+
+  const group = getGroupByCode(req.params.code);
+  if (sessionUser && isAdminCapable(sessionUser) && group) {
+    const adminRole = getGroupAdminRole(group.id, sessionUser.username);
+    if (adminRole) {
+      req.user = sessionUser;
+      req.isAdmin = true;
+      req.canDelete = adminRole === 'owner';
+      req.group = group;
+      req.groupArchived = isGroupArchived(group);
+      return next();
+    }
   }
 
   const clientIp = getClientIp(req);
@@ -218,7 +274,6 @@ async function requireGroupAccess(req, res, next) {
   }
   const cookies = parseCookies(req.headers.cookie);
   const accessMap = await verifyGroupAccessCookie(cookies[ACCESS_COOKIE_NAME]);
-  const group = getGroupByCode(req.params.code);
   if (!accessMap || !group || accessMap[group.id] !== (group.access_version || 1)) {
     missingGroupLimiter.hit(clientIp);
     return res.status(401).json({ error: 'Group access required', code: 'GROUP_ACCESS_REQUIRED' });
@@ -226,7 +281,9 @@ async function requireGroupAccess(req, res, next) {
   if (isGroupArchived(group)) {
     return res.status(410).json({ error: 'This group has been archived', code: 'GROUP_ARCHIVED' });
   }
+  if (sessionUser) req.user = sessionUser;
   req.isAdmin = false;
+  req.canDelete = false;
   req.group = group;
   req.groupArchived = false;
   return next();
@@ -412,11 +469,38 @@ app.post('/api/v1/auth/logout', (req, res) => {
   res.json({ ok: true });
 });
 
-// Admin: list all groups
-app.get('/api/v1/admin/groups', requireAdmin, (req, res) => {
+// Admin: list groups (Master sees all; group_admin sees only groups they administer)
+app.get('/api/v1/admin/groups', requireAdminCapable, (req, res) => {
   try {
-    const groups = allOnce('SELECT g.*, (SELECT COUNT(*) FROM members WHERE group_id = g.id) as member_count, (SELECT COUNT(*) FROM expenses WHERE group_id = g.id) as expense_count FROM groups g ORDER BY g.created_at DESC')
-      .map(g => sanitizeGroup(g, { isAdmin: true }));
+    if (isMaster(req.user)) {
+      const groups = allOnce(
+        `SELECT g.*,
+          (SELECT COUNT(*) FROM members WHERE group_id = g.id) as member_count,
+          (SELECT COUNT(*) FROM expenses WHERE group_id = g.id) as expense_count,
+          (SELECT ga.username FROM group_admins ga WHERE ga.group_id = g.id ORDER BY CASE WHEN ga.role = 'owner' THEN 0 ELSE 1 END, ga.created_at ASC LIMIT 1) as owner_username
+        FROM groups g ORDER BY g.created_at DESC`
+      ).map(g => sanitizeGroup(g, { isAdmin: true, canDelete: true, ownerUsername: g.owner_username || null }));
+      return res.json(groups);
+    }
+
+    const groups = allOnce(
+      `SELECT g.*,
+        ga.role as admin_role,
+        (SELECT COUNT(*) FROM members WHERE group_id = g.id) as member_count,
+        (SELECT COUNT(*) FROM expenses WHERE group_id = g.id) as expense_count,
+        (SELECT ga2.username FROM group_admins ga2 WHERE ga2.group_id = g.id ORDER BY CASE WHEN ga2.role = 'owner' THEN 0 ELSE 1 END, ga2.created_at ASC LIMIT 1) as owner_username
+      FROM groups g
+      INNER JOIN group_admins ga ON ga.group_id = g.id AND ga.username = ?
+      ORDER BY g.created_at DESC`,
+      req.user.username
+    ).map(g => {
+      const { admin_role: adminRole, ...rest } = g;
+      return sanitizeGroup(rest, {
+        isAdmin: true,
+        canDelete: adminRole === 'owner',
+        ownerUsername: g.owner_username || req.user.username,
+      });
+    });
     res.json(groups);
   } catch (err) {
     console.error(err);
@@ -492,7 +576,7 @@ app.get('/api/v1/groups/:code/audit', (req, res) => {
 
 // ==================== GROUP ROUTES ====================
 
-app.post('/api/v1/groups', requireAdmin, (req, res) => {
+app.post('/api/v1/groups', requireAdminCapable, (req, res) => {
   const { name, retention_mode: retentionMode, default_lang: defaultLang } = req.body;
   if (!name || typeof name !== 'string' || name.trim().length === 0 || name.trim().length > 50) {
     return res.status(400).json({ error: 'Group name must be 1-50 characters' });
@@ -511,15 +595,20 @@ app.post('/api/v1/groups', requireAdmin, (req, res) => {
   const now = new Date().toISOString();
   // Keep generating admin_token for DB backward compat, but don't return it
   const adminToken = generateCode() + generateCode();
+  const ownerUsername = req.user.username;
   try {
     runOnce(
       'INSERT INTO groups (id, name, code, admin_token, invite_token, invite_enabled, access_version, roster_locked, retention_mode, default_lang, last_activity_at) VALUES (?, ?, ?, ?, ?, 1, 1, 0, ?, ?, ?)',
       id, name.trim(), code, adminToken, inviteToken, resolvedRetention, resolvedLang, now
     );
+    runOnce(
+      "INSERT INTO group_admins (group_id, username, role, added_by) VALUES (?, ?, 'owner', ?)",
+      id, ownerUsername, ownerUsername
+    );
     saveDb();
     const group = getOnce('SELECT * FROM groups WHERE id = ?', id);
-    auditLog(req, 'create', 'group', id, { name: name.trim(), code, retention_mode: resolvedRetention, default_lang: resolvedLang });
-    res.status(201).json(sanitizeGroup(group, { isAdmin: true }));
+    auditLog(req, 'create', 'group', id, { name: name.trim(), code, retention_mode: resolvedRetention, default_lang: resolvedLang, owner: ownerUsername });
+    res.status(201).json(sanitizeGroup(group, { isAdmin: true, canDelete: true, ownerUsername }));
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Failed to create group' });
@@ -528,7 +617,11 @@ app.post('/api/v1/groups', requireAdmin, (req, res) => {
 
 app.get('/api/v1/groups/:code', (req, res) => {
   const group = req.group;
-  const safeGroup = sanitizeGroup(group, { isAdmin: req.isAdmin });
+  const safeGroup = sanitizeGroup(group, {
+    isAdmin: req.isAdmin,
+    canDelete: Boolean(req.canDelete),
+    ownerUsername: req.isAdmin ? getGroupOwnerUsername(group.id) : undefined,
+  });
 
   const members = prepare('SELECT * FROM members WHERE group_id = ?').all(group.id);
   const expenses = prepare(
@@ -585,8 +678,8 @@ app.get('/api/v1/groups/:code', (req, res) => {
   });
 });
 
-app.delete('/api/v1/groups/:code', requireAdmin, (req, res) => {
-  const group = prepare('SELECT * FROM groups WHERE code = ?').get(req.params.code);
+app.delete('/api/v1/groups/:code', requireGroupOwnerOrMaster, (req, res) => {
+  const group = req.group;
   if (!group) return res.status(404).json({ error: 'Group not found' });
   auditLog(req, 'delete', 'group', group.id, { name: group.name, code: group.code });
   // Foreign-key cascades are not enabled; remove utility children explicitly.
@@ -595,6 +688,7 @@ app.delete('/api/v1/groups/:code', requireAdmin, (req, res) => {
   runOnce('DELETE FROM travel_plans WHERE group_id = ?', group.id);
   runOnce('DELETE FROM stay WHERE group_id = ?', group.id);
   runOnce('DELETE FROM subgroups WHERE group_id = ?', group.id);
+  runOnce('DELETE FROM group_admins WHERE group_id = ?', group.id);
   // Delete cascading: settlements, splits, expenses, notes, members, then group
   prepare('DELETE FROM settlements WHERE group_id = ?').run(group.id);
   prepare('DELETE FROM notes WHERE group_id = ?').run(group.id);
@@ -627,7 +721,7 @@ app.patch('/api/v1/groups/:code', async (req, res) => {
     saveDb();
     auditLog(req, 'update', 'group', group.id, { name: name.trim() });
     const updated = getOnce('SELECT * FROM groups WHERE id = ?', group.id);
-    res.json(sanitizeGroup(updated, { isAdmin: req.isAdmin }));
+    res.json(sanitizeGroup(updated, { isAdmin: req.isAdmin, canDelete: Boolean(req.canDelete) }));
   } catch (err) {
     res.status(500).json({ error: 'Failed to update group' });
   }
@@ -635,7 +729,7 @@ app.patch('/api/v1/groups/:code', async (req, res) => {
 
 // ==================== ADMIN LIFECYCLE & ACCESS ROUTES ====================
 
-app.patch('/api/v1/groups/:code/settings', requireAdmin, (req, res) => {
+app.patch('/api/v1/groups/:code/settings', requireGroupManager, (req, res) => {
   const group = req.group;
   const { retention_mode, invite_enabled, roster_locked, default_lang } = req.body || {};
   if (retention_mode === undefined && invite_enabled === undefined && roster_locked === undefined && default_lang === undefined) {
@@ -679,43 +773,43 @@ app.patch('/api/v1/groups/:code/settings', requireAdmin, (req, res) => {
   runOnce(`UPDATE groups SET ${sets.join(', ')} WHERE id = ?`, ...values, group.id);
   saveDb();
   auditLog(req, 'settings', 'group', group.id, changes);
-  res.json(sanitizeGroup(getOnce('SELECT * FROM groups WHERE id = ?', group.id), { isAdmin: true }));
+  res.json(sanitizeGroup(getOnce('SELECT * FROM groups WHERE id = ?', group.id), { isAdmin: true, canDelete: Boolean(req.canDelete) }));
 });
 
-app.post('/api/v1/groups/:code/archive', requireAdmin, (req, res) => {
+app.post('/api/v1/groups/:code/archive', requireGroupManager, (req, res) => {
   const group = req.group;
   const now = new Date().toISOString();
   runOnce('UPDATE groups SET archived_at = ? WHERE id = ?', now, group.id);
   saveDb();
   auditLog(req, 'archive', 'group', group.id, {});
-  res.json(sanitizeGroup(getOnce('SELECT * FROM groups WHERE id = ?', group.id), { isAdmin: true }));
+  res.json(sanitizeGroup(getOnce('SELECT * FROM groups WHERE id = ?', group.id), { isAdmin: true, canDelete: Boolean(req.canDelete) }));
 });
 
-app.post('/api/v1/groups/:code/reopen', requireAdmin, (req, res) => {
+app.post('/api/v1/groups/:code/reopen', requireGroupManager, (req, res) => {
   const group = req.group;
   const now = new Date().toISOString();
   runOnce('UPDATE groups SET archived_at = NULL, last_activity_at = ? WHERE id = ?', now, group.id);
   saveDb();
   auditLog(req, 'reopen', 'group', group.id, {});
-  res.json(sanitizeGroup(getOnce('SELECT * FROM groups WHERE id = ?', group.id), { isAdmin: true }));
+  res.json(sanitizeGroup(getOnce('SELECT * FROM groups WHERE id = ?', group.id), { isAdmin: true, canDelete: Boolean(req.canDelete) }));
 });
 
-app.post('/api/v1/groups/:code/invite/rotate', requireAdmin, (req, res) => {
+app.post('/api/v1/groups/:code/invite/rotate', requireGroupManager, (req, res) => {
   const group = req.group;
   const nextToken = crypto.randomBytes(16).toString('base64url');
   runOnce('UPDATE groups SET invite_token = ? WHERE id = ?', nextToken, group.id);
   saveDb();
   auditLog(req, 'invite_rotate', 'group', group.id, {});
-  res.json(sanitizeGroup(getOnce('SELECT * FROM groups WHERE id = ?', group.id), { isAdmin: true }));
+  res.json(sanitizeGroup(getOnce('SELECT * FROM groups WHERE id = ?', group.id), { isAdmin: true, canDelete: Boolean(req.canDelete) }));
 });
 
-app.post('/api/v1/groups/:code/access/revoke', requireAdmin, (req, res) => {
+app.post('/api/v1/groups/:code/access/revoke', requireGroupManager, (req, res) => {
   const group = req.group;
   const nextToken = crypto.randomBytes(16).toString('base64url');
   runOnce('UPDATE groups SET access_version = COALESCE(access_version, 1) + 1, invite_token = ? WHERE id = ?', nextToken, group.id);
   saveDb();
   auditLog(req, 'access_revoke', 'group', group.id, {});
-  res.json(sanitizeGroup(getOnce('SELECT * FROM groups WHERE id = ?', group.id), { isAdmin: true }));
+  res.json(sanitizeGroup(getOnce('SELECT * FROM groups WHERE id = ?', group.id), { isAdmin: true, canDelete: Boolean(req.canDelete) }));
 });
 
 // ==================== MEMBER ROUTES ====================

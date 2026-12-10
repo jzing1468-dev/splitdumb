@@ -21,14 +21,18 @@ function Login() {
   }
 
   if (authUser) {
+    const canAdmin = authUser.role === 'admin' || authUser.role === 'group_admin';
+    const roleLabel = t(`role.${authUser.role}`) || authUser.role;
     return (
       <div className="auth-card-wrap">
         <div className="card auth-card">
           <div className="auth-card-icon">✓</div>
           <h2 className="auth-card-title">{t('login.signedInAs', { username: authUser.username })}</h2>
-          <p className="auth-card-sub">{t('login.role', { role: authUser.role })}</p>
+          <p className="auth-card-sub">{t('login.role', { role: roleLabel })}</p>
           <div className="auth-card-actions">
-            <Link to="/splitdumb/admin" className="btn btn-primary">{t('login.openAdmin')}</Link>
+            {canAdmin && (
+              <Link to="/splitdumb/admin" className="btn btn-primary">{t('login.openAdmin')}</Link>
+            )}
             <Link to="/splitdumb/" className="btn btn-secondary">{t('common.backHome')}</Link>
           </div>
         </div>

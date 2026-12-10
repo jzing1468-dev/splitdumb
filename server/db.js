@@ -119,6 +119,16 @@ const SCHEMA = `
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
   CREATE INDEX IF NOT EXISTS idx_subgroups_group ON subgroups(group_id);
+
+  CREATE TABLE IF NOT EXISTS group_admins (
+    group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+    username TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'owner',
+    added_by TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (group_id, username)
+  );
+  CREATE INDEX IF NOT EXISTS idx_group_admins_user ON group_admins(username);
 `;
 
 // Durable snapshot: write to a temp file, fsync, then atomically rename over
@@ -443,6 +453,37 @@ async function init() {
       markDirty();
     }
     db.run('CREATE UNIQUE INDEX IF NOT EXISTS idx_groups_invite_token ON groups(invite_token)');
+  }
+
+  // Migration: group_admins ownership table (idempotent) + backfill legacy groups to Master owner
+  db.run(`
+    CREATE TABLE IF NOT EXISTS group_admins (
+      group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+      username TEXT NOT NULL,
+      role TEXT NOT NULL DEFAULT 'owner',
+      added_by TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      PRIMARY KEY (group_id, username)
+    );
+    CREATE INDEX IF NOT EXISTS idx_group_admins_user ON group_admins(username);
+  `);
+  {
+    const masterUser = (process.env.MASTER_ADMIN_USER || 'jzing').trim() || 'jzing';
+    const stmt = db.prepare(
+      'SELECT g.id FROM groups g WHERE NOT EXISTS (SELECT 1 FROM group_admins ga WHERE ga.group_id = g.id)'
+    );
+    const unowned = [];
+    while (stmt.step()) unowned.push(stmt.getAsObject().id);
+    stmt.free();
+    for (const groupId of unowned) {
+      const ins = db.prepare(
+        "INSERT OR IGNORE INTO group_admins (group_id, username, role, added_by) VALUES (?, ?, 'owner', 'migration')"
+      );
+      ins.bind([groupId, masterUser]);
+      ins.step();
+      ins.free();
+      markDirty();
+    }
   }
 
   if (dirty) {

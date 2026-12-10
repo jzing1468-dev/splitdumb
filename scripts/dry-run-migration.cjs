@@ -22,7 +22,7 @@ const tmpDb = path.join(tmpDir, 'splitdumb.db');
 fs.copyFileSync(srcDb, tmpDb);
 
 const TABLES = [
-  'groups', 'members', 'expenses', 'splits', 'settlements',
+  'groups', 'group_admins', 'members', 'expenses', 'splits', 'settlements',
   'notes', 'attachments', 'stay', 'travel_plans', 'lists', 'list_items', 'audit_log',
 ];
 
@@ -68,13 +68,16 @@ async function countTables(db) {
     const missingBackfill = migrated.exec(
       'SELECT COUNT(*) FROM groups WHERE invite_token IS NULL OR last_activity_at IS NULL OR retention_mode IS NULL OR default_lang IS NULL'
     )[0]?.values?.[0]?.[0] ?? 0;
+    const unownedGroups = migrated.exec(
+      'SELECT COUNT(*) FROM groups g WHERE NOT EXISTS (SELECT 1 FROM group_admins ga WHERE ga.group_id = g.id)'
+    )[0]?.values?.[0]?.[0] ?? 0;
     const archivedCount = migrated.exec(
       'SELECT COUNT(*) FROM groups WHERE archived_at IS NOT NULL'
     )[0]?.values?.[0]?.[0] ?? 0;
 
-    console.log(`Backfill check: missing_fields=${missingBackfill}, archived_groups=${archivedCount}`);
-    if (missingBackfill > 0) {
-      console.error('FAIL: Some groups are missing required backfilled fields.');
+    console.log(`Backfill check: missing_fields=${missingBackfill}, unowned_groups=${unownedGroups}, archived_groups=${archivedCount}`);
+    if (missingBackfill > 0 || unownedGroups > 0) {
+      console.error('FAIL: Some groups are missing required backfilled fields or owners.');
       failed = true;
     }
 

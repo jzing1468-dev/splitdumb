@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useRef } from 'react';
+import { useState, useMemo, useEffect, useLayoutEffect, useRef } from 'react';
 import { CATEGORY_MAP } from '@splitdumb/core/categories';
 import AddExpense from './AddExpense';
 import AddSettlement from './AddSettlement';
@@ -73,6 +73,7 @@ function GroupPage({
   const [qaSaving, setQaSaving] = useState(false);
   const [showMoreMenu, setShowMoreMenu] = useState(false);
   const moreMenuRef = useRef(null);
+  const moreMenuPanelRef = useRef(null);
   const [editingMemberId, setEditingMemberId] = useState(null);
   const [memberEditDraft, setMemberEditDraft] = useState({ name: '', venmo_link: '', zelle_handle: '' });
   const [savingMemberEdit, setSavingMemberEdit] = useState(false);
@@ -138,6 +139,30 @@ function GroupPage({
       document.removeEventListener('keydown', onKeyDown);
     };
   }, [showMoreMenu]);
+
+  useLayoutEffect(() => {
+    if (!showMoreMenu) return;
+    const clampMenu = () => {
+      const panel = moreMenuPanelRef.current;
+      if (!panel) return;
+      panel.style.transform = '';
+      const rect = panel.getBoundingClientRect();
+      const vw = document.documentElement.clientWidth || window.innerWidth;
+      const margin = 12;
+      let dx = 0;
+      if (rect.right > vw - margin) {
+        dx = (vw - margin) - rect.right;
+      } else if (rect.left < margin) {
+        dx = margin - rect.left;
+      }
+      if (dx !== 0) {
+        panel.style.transform = `translateX(${dx}px)`;
+      }
+    };
+    clampMenu();
+    window.addEventListener('resize', clampMenu);
+    return () => window.removeEventListener('resize', clampMenu);
+  }, [showMoreMenu, lang]);
 
   useEffect(() => {
     const validIds = new Set((members || []).map(m => m.id));
@@ -830,7 +855,7 @@ function GroupPage({
               ⋯
             </button>
             {showMoreMenu && (
-              <div className="shell-more-menu" role="menu">
+              <div className="shell-more-menu" role="menu" ref={moreMenuPanelRef}>
                 <button
                   type="button"
                   className="shell-more-item"

@@ -13,6 +13,7 @@ import '@splitdumb/ui/styles.css';
 function Layout() {
   const { setLang, t } = useI18n();
   const [loggedIn, setLoggedIn] = useState(false);
+  const [canAccessAdmin, setCanAccessAdmin] = useState(false);
   const [authChecked, setAuthChecked] = useState(false);
   const [theme, setTheme] = useState(() => {
     try { return localStorage.getItem('splitdumb_theme') === 'dark' ? 'dark' : 'light'; }
@@ -39,9 +40,15 @@ function Layout() {
   useEffect(() => {
     let cancelled = false;
     api.me().then(user => {
-      if (!cancelled) setLoggedIn(!!user?.role);
+      if (!cancelled) {
+        setLoggedIn(!!user?.role);
+        setCanAccessAdmin(user?.role === 'admin' || user?.role === 'group_admin');
+      }
     }).catch(() => {
-      if (!cancelled) setLoggedIn(false);
+      if (!cancelled) {
+        setLoggedIn(false);
+        setCanAccessAdmin(false);
+      }
     }).finally(() => {
       if (!cancelled) setAuthChecked(true);
     });
@@ -62,7 +69,7 @@ function Layout() {
             {location.pathname !== '/splitdumb/' && (
               <Link to="/splitdumb/" className="shell-pill-btn">{t('nav.home')}</Link>
             )}
-            {authChecked && loggedIn && location.pathname !== '/splitdumb/admin' && (
+            {authChecked && canAccessAdmin && location.pathname !== '/splitdumb/admin' && (
               <Link to="/splitdumb/admin" className="shell-pill-btn">{t('nav.admin')}</Link>
             )}
             <button

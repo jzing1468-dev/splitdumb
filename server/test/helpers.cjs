@@ -1,11 +1,15 @@
 'use strict';
 const { SignJWT } = require('jose');
 
-async function makeAdminCookie(secret = process.env.AUTH_SECRET || 'test-auth-secret') {
-  const token = await new SignJWT({ username: 'tester', role: 'admin' })
+async function makeSessionCookie(username, role, secret = process.env.AUTH_SECRET || 'test-auth-secret') {
+  const token = await new SignJWT({ username, role })
     .setProtectedHeader({ alg: 'HS256' })
     .sign(new TextEncoder().encode(secret));
   return `johnzhong_session=${token}`;
+}
+
+async function makeAdminCookie(secret = process.env.AUTH_SECRET || 'test-auth-secret') {
+  return makeSessionCookie('tester', 'admin', secret);
 }
 
 function extractCookiePair(setCookieHeader, name = 'splitdumb_access') {
@@ -43,4 +47,4 @@ async function apiReq(baseUrl, method, url, { body, headers, cookie } = {}) {
   return { status: res.status, json, text, headers: res.headers };
 }
 
-module.exports = { makeAdminCookie, extractCookiePair, redeemAs, apiReq };
+module.exports = { makeSessionCookie, makeAdminCookie, extractCookiePair, redeemAs, apiReq };

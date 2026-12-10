@@ -35,7 +35,7 @@ function Home() {
 
   useEffect(() => {
     api.me().then(user => {
-      setIsAdmin(user?.role === 'admin');
+      setIsAdmin(user?.role === 'admin' || user?.role === 'group_admin');
     }).catch(() => {
       setIsAdmin(false);
     }).finally(() => setAuthChecked(true));

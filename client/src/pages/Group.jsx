@@ -15,7 +15,6 @@ function Group() {
   const [errorCode, setErrorCode] = useState('');
   const [actor, setActor] = useState(null);
   const [actorChecked, setActorChecked] = useState(false);
-  const [isAdmin, setIsAdmin] = useState(false);
   const [auditLog, setAuditLog] = useState([]);
   const [info, setInfo] = useState(null);
   const [infoLoading, setInfoLoading] = useState(false);
@@ -87,13 +86,7 @@ function Group() {
   // Info loads alongside the group (guarded inside fetchInfo)
   useEffect(() => { queueMicrotask(fetchInfo); }, [fetchInfo]);
 
-  useEffect(() => {
-    api.me().then(user => {
-      setIsAdmin(user?.role === 'admin');
-    }).catch(() => {
-      setIsAdmin(false);
-    });
-  }, []);
+  const isAdmin = Boolean(group?.can_manage);
 
   useEffect(() => {
     queueMicrotask(() => {

@@ -34,12 +34,24 @@ async function verifySession(token) {
   }
 }
 
-async function getAdminSession(req) {
+function isMaster(user) {
+  return Boolean(user && user.role === 'admin');
+}
+
+function isAdminCapable(user) {
+  return Boolean(user && (user.role === 'admin' || user.role === 'group_admin'));
+}
+
+async function getSessionUser(req) {
   const cookies = parseCookies(req.headers.cookie);
   const token = cookies[COOKIE_NAME];
   if (!token) return null;
-  const user = await verifySession(token);
-  if (!user || user.role !== 'admin') return null;
+  return verifySession(token);
+}
+
+async function getAdminSession(req) {
+  const user = await getSessionUser(req);
+  if (!isMaster(user)) return null;
   return user;
 }
 
@@ -125,6 +137,27 @@ function requireAdmin(req, res, next) {
   });
 }
 
+// Express middleware: require admin (Master) or group_admin role (from shared cookie)
+function requireAdminCapable(req, res, next) {
+  const cookies = parseCookies(req.headers.cookie);
+  const token = cookies[COOKIE_NAME];
+  if (!token) {
+    return res.status(401).json({ error: 'Authentication required', authUrl: `${AUTH_SERVICE}/login` });
+  }
+  verifySession(token).then(user => {
+    if (!user) {
+      return res.status(401).json({ error: 'Invalid or expired session', authUrl: `${AUTH_SERVICE}/login` });
+    }
+    if (!isAdminCapable(user)) {
+      return res.status(403).json({ error: 'Admin access required' });
+    }
+    req.user = user;
+    next();
+  }).catch(() => {
+    res.status(401).json({ error: 'Authentication required', authUrl: `${AUTH_SERVICE}/login` });
+  });
+}
+
 // Express middleware: require any authenticated user
 function requireAuth(req, res, next) {
   const cookies = parseCookies(req.headers.cookie);
@@ -150,12 +183,16 @@ module.exports = {
   ACCESS_SECRET,
   AUTH_SERVICE,
   verifySession,
+  getSessionUser,
   getAdminSession,
+  isMaster,
+  isAdminCapable,
   mergeGroupAccessMap,
   signGroupAccessCookie,
   verifyGroupAccessCookie,
   buildAccessCookieHeader,
   parseCookies,
   requireAdmin,
+  requireAdminCapable,
   requireAuth,
 };
