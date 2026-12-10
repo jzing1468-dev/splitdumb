@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import { CATEGORY_MAP } from '@splitdumb/core/categories';
 import AddExpense from './AddExpense';
 import AddSettlement from './AddSettlement';
@@ -6,6 +6,8 @@ import IdentityPicker from './IdentityPicker';
 import ProfileEdit from './ProfileEdit';
 import ConfirmDialog from './ConfirmDialog';
 import GroupInfoSheet from './GroupInfoSheet';
+import { copyText } from './clipboard';
+import { useI18n } from './i18n';
 
 /**
  * Shared GroupPage — pure React, receives data and callbacks as props.
@@ -52,8 +54,11 @@ function GroupPage({
   infoLoading,
   infoError,
   onRefreshInfo,
+  shareUrl: shareUrlProp,
+  rosterLocked = false,
   loading = false,
 }) {
+  const { lang, setLang, t } = useI18n();
   const [tab, setTab] = useState('expenses');
   const [activitySub, setActivitySub] = useState('list'); // 'list' | 'summary' | 'history'
   const [theme, setTheme] = useState(() => {
@@ -64,7 +69,10 @@ function GroupPage({
   const [qaAmt, setQaAmt] = useState('');
   const [qaMembers, setQaMembers] = useState(() => (members || []).map(m => m.id));
   const [qaShowPicker, setQaShowPicker] = useState(false);
+  const [qaExpanded, setQaExpanded] = useState(false);
   const [qaSaving, setQaSaving] = useState(false);
+  const [showMoreMenu, setShowMoreMenu] = useState(false);
+  const moreMenuRef = useRef(null);
   const [editingMemberId, setEditingMemberId] = useState(null);
   const [memberEditDraft, setMemberEditDraft] = useState({ name: '', venmo_link: '', zelle_handle: '' });
   const [savingMemberEdit, setSavingMemberEdit] = useState(false);
@@ -98,6 +106,8 @@ function GroupPage({
   const [showProfileEdit, setShowProfileEdit] = useState(false);
   const [copiedPay, setCopiedPay] = useState(null);
   const [showConfirmed, setShowConfirmed] = useState(false);
+  const [showAccessModal, setShowAccessModal] = useState(false);
+  const [accessBusy, setAccessBusy] = useState(false);
   const [editingGroupName, setEditingGroupName] = useState(false);
   const [groupNameDraft, setGroupNameDraft] = useState('');
   const [savingGroupName, setSavingGroupName] = useState(false);
@@ -110,6 +120,24 @@ function GroupPage({
     document.documentElement.dataset.theme = theme;
     try { localStorage.setItem('splitdumb_theme', theme); } catch {}
   }, [theme]);
+
+  useEffect(() => {
+    if (!showMoreMenu) return;
+    const onPointerDown = (e) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target)) {
+        setShowMoreMenu(false);
+      }
+    };
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setShowMoreMenu(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [showMoreMenu]);
 
   useEffect(() => {
     const validIds = new Set((members || []).map(m => m.id));
@@ -285,6 +313,7 @@ function GroupPage({
         }}
         onAddMember={adapter.addMember}
         onBack={onLeave}
+        allowJoin={!rosterLocked || !!isAdmin}
       />
     );
   }
@@ -294,8 +323,18 @@ function GroupPage({
     return <SkeletonGroupPage />;
   }
 
-  const shareUrl = `${window.location.origin}${window.location.pathname}?group=${encodeURIComponent(group.code)}`;
-  const copyCode = () => { navigator.clipboard.writeText(shareUrl); setCopied(true); setTimeout(() => setCopied(false), 2000); };
+  const p2pShareUrl = `${window.location.origin}${window.location.pathname}?group=${encodeURIComponent(group.code)}`;
+  const resolvedShareUrl = shareUrlProp !== undefined ? shareUrlProp : p2pShareUrl;
+  const copyCode = async () => {
+    if (!resolvedShareUrl) return;
+    const ok = await copyText(resolvedShareUrl);
+    if (ok) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } else {
+      window.prompt('Copy invite link:', resolvedShareUrl);
+    }
+  };
 
   // Rename flow: hidden unless the adapter supports it (server app only;
   // the P2P app passes no updateGroup).
@@ -535,7 +574,7 @@ function GroupPage({
     );
   };
 
-  const copySettlementSummary = () => {
+  const copySettlementSummary = async () => {
     const lines = [`${group?.name || 'Trip'} — Total spent: $${totalSpent.toFixed(2)}`];
     if ((transactions || []).length === 0) {
       lines.push('', 'Everyone is all settled!');
@@ -550,10 +589,11 @@ function GroupPage({
         lines.push(`• ${d.from.name} pays ${d.to.name} $${d.amount.toFixed(2)}${suffix}`);
       });
     }
-    navigator.clipboard.writeText(lines.join('\n')).then(() => {
+    const ok = await copyText(lines.join('\n'));
+    if (ok) {
       setCopiedSummary(true);
       setTimeout(() => setCopiedSummary(false), 2000);
-    }).catch(() => {});
+    }
   };
 
   const exportExpensesCsv = () => {
@@ -625,7 +665,7 @@ function GroupPage({
           </span>
         );
       })}
-      {showAddMember ? (
+      {(!rosterLocked || isAdmin) && (showAddMember ? (
         <span className="pcard pcard-add-form">
           <input className="form-input" style={{ padding: '4px 8px', fontSize: '0.8rem' }} placeholder="Name" value={newMember} onChange={e => setNewMember(e.target.value)} maxLength={30}
             onKeyDown={e => e.key === 'Enter' && addMember()} autoFocus />
@@ -634,7 +674,7 @@ function GroupPage({
         </span>
       ) : (
         <button className="pcard pcard-add" onClick={() => setShowAddMember(true)}>+ Add member</button>
-      )}
+      ))}
       </div>
     </div>
   );
@@ -675,6 +715,7 @@ function GroupPage({
       setQaDesc('');
       setQaAmt('');
       setQaShowPicker(false);
+      setQaExpanded(false);
       if (onRefresh) onRefresh();
     } catch (err) {
       setError(err.message);
@@ -695,6 +736,9 @@ function GroupPage({
   };
 
   const pinnedNoteObj = (notes || []).find(n => n.pinned);
+  const hasTripContent = Boolean(
+    pinnedNoteObj || info?.counts?.stay || info?.counts?.travel_plans || info?.counts?.lists || info?.counts?.notes
+  );
   const tripStripSummary = (() => {
     if (pinnedNoteObj) {
       const firstLine = (pinnedNoteObj.body || '').split('\n')[0];
@@ -745,13 +789,15 @@ function GroupPage({
           ) : (
             <>
               <h1 className="shell-title">{group?.name}</h1>
-              {adapter.updateGroup && (
-                <button className="btn btn-ghost btn-xs" onClick={startEditGroupName} disabled={savingGroupName}
-                  style={{ padding: '2px 6px', fontSize: '0.72rem' }}>Rename</button>
+              {resolvedShareUrl ? (
+                <button type="button" className="shell-code-pill" onClick={copyCode} title={t('gp.copyInvite')}>
+                  {copied ? t('gp.copiedLink') : (shareUrlProp !== undefined ? t('gp.copyInvite') : group?.code)}
+                </button>
+              ) : (
+                <span className="shell-code-pill" style={{ opacity: 0.7, cursor: 'default' }} title={t('gp.invitesPaused')}>
+                  {t('gp.invitesPaused')}
+                </span>
               )}
-              <button type="button" className="shell-code-pill" onClick={copyCode} title="Copy invite link">
-                {copied ? 'Copied link' : group?.code}
-              </button>
             </>
           )}
         </div>
@@ -759,10 +805,10 @@ function GroupPage({
           <button
             type="button"
             className="shell-pill-btn"
-            onClick={() => setTheme(t => (t === 'dark' ? 'light' : 'dark'))}
-            title="Switch light/dark theme"
+            onClick={() => setLang(l => (l === 'zh' ? 'en' : 'zh'))}
+            title={t('nav.langTitle')}
           >
-            {theme === 'dark' ? 'Light' : 'Dark'}
+            {t('nav.langToggle')}
           </button>
           <button
             type="button"
@@ -773,67 +819,145 @@ function GroupPage({
             <span className="member-dot" style={{ background: actor.color || members?.find(m => m.id === actor.id)?.color || '#666' }} />
             <span>{actor.name}</span>
           </button>
-          {onLeave && (
-            <button type="button" className="shell-pill-btn" onClick={onLeave}>Home</button>
-          )}
-          {features.admin && isAdmin && (
+          <div className="shell-more-wrap" ref={moreMenuRef}>
             <button
               type="button"
-              className="btn btn-xs"
-              style={{ width: 'auto', background: 'var(--red-dim)', color: 'var(--red)' }}
-              onClick={() => {
-                askConfirm('Delete group', `Delete "${group?.name}"? All expenses, splits and settlements will be removed. This cannot be undone.`, async () => {
-                  try { await adapter.deleteGroup(); if (onLeave) onLeave(); }
-                  catch (err) { setError(err.message); }
-                }, 'Delete group');
-              }}
+              className="shell-pill-btn"
+              aria-label="More options"
+              aria-expanded={showMoreMenu}
+              onClick={() => setShowMoreMenu(v => !v)}
             >
-              Delete
+              ⋯
             </button>
-          )}
+            {showMoreMenu && (
+              <div className="shell-more-menu" role="menu">
+                <button
+                  type="button"
+                  className="shell-more-item"
+                  onClick={() => { setTheme(th => (th === 'dark' ? 'light' : 'dark')); setShowMoreMenu(false); }}
+                >
+                  <span>{theme === 'dark' ? t('nav.light') : t('nav.dark')}</span>
+                  <span style={{ opacity: 0.6 }}>{theme === 'dark' ? '☀️' : '🌙'}</span>
+                </button>
+                {onLeave && (
+                  <button
+                    type="button"
+                    className="shell-more-item"
+                    onClick={() => { setShowMoreMenu(false); onLeave(); }}
+                  >
+                    <span>{t('nav.home')}</span>
+                  </button>
+                )}
+                {adapter.updateGroup && (
+                  <button
+                    type="button"
+                    className="shell-more-item"
+                    disabled={savingGroupName}
+                    onClick={() => { setShowMoreMenu(false); startEditGroupName(); }}
+                  >
+                    <span>{t('gp.rename')}</span>
+                  </button>
+                )}
+                {features.admin && isAdmin && adapter.updateGroupSettings && (
+                  <button
+                    type="button"
+                    className="shell-more-item"
+                    onClick={() => { setShowMoreMenu(false); setShowAccessModal(true); }}
+                  >
+                    <span>{t('gp.accessBtn')}</span>
+                  </button>
+                )}
+                {features.admin && isAdmin && (
+                  <>
+                    <div className="shell-more-divider" />
+                    <button
+                      type="button"
+                      className="shell-more-item danger"
+                      onClick={() => {
+                        setShowMoreMenu(false);
+                        askConfirm(t('admin.deleteGroup'), t('gp.deleteConfirmMsg', { name: group?.name }), async () => {
+                          try { await adapter.deleteGroup(); if (onLeave) onLeave(); }
+                          catch (err) { setError(err.message); }
+                        }, t('admin.deleteGroup'));
+                      }}
+                    >
+                      {t('admin.deleteGroup')}
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </header>
 
+      {features.admin && isAdmin && group?.is_archived && (
+        <div style={{
+          padding: '10px 16px', margin: '0 0 12px',
+          background: 'var(--red-dim)', border: '1px solid var(--red)',
+          borderRadius: 'var(--radius-sm)', display: 'flex',
+          justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap',
+        }}>
+          <span style={{ fontSize: '0.84rem', color: 'var(--red)', fontWeight: 600 }}>
+            {t('gp.archivedBanner')}
+          </span>
+          {adapter.reopenGroup && (
+            <button
+              type="button"
+              className="btn btn-primary btn-xs"
+              style={{ width: 'auto' }}
+              disabled={accessBusy}
+              onClick={async () => {
+                setAccessBusy(true);
+                try { await adapter.reopenGroup(); if (onRefresh) onRefresh(); }
+                catch (err) { setError(err.message); }
+                finally { setAccessBusy(false); }
+              }}
+            >
+              {t('admin.reopen90')}
+            </button>
+          )}
+        </div>
+      )}
+
       {extraHeader}
 
-      {/* Open Balance Header (No % Settled!) */}
-      <section className="shell-balance-header">
+      {/* Color-Coded Balance Header */}
+      <section className={`shell-balance-header ${actorBal > 0.005 ? 'is-owed' : actorBal < -0.005 ? 'is-owe' : 'is-square'}`}>
         <div>
           <div className="shell-balance-label">
-            {actorBal > 0.005 ? 'You are owed' : actorBal < -0.005 ? 'You owe' : 'All square'}
+            {actorBal > 0.005 ? t('gp.youAreOwed') : actorBal < -0.005 ? t('gp.youOwe') : t('gp.allSquare')}
           </div>
           <div className={`shell-balance-amt ${actorBal > 0.005 ? 'balance-positive' : actorBal < -0.005 ? 'balance-negative' : 'balance-zero'}`}>
             {fmtSigned(actorBal)}
           </div>
           <div className="shell-balance-sub">
-            of ${totalSpent.toFixed(2)} total spend · {members?.length || 0} people
+            {t('gp.balanceSub', { total: totalSpent.toFixed(2), count: members?.length || 0 })}
           </div>
         </div>
         <button
           type="button"
-          className="btn btn-primary btn-sm"
+          className={`btn btn-sm ${Math.abs(actorBal) < 0.005 ? 'btn-secondary' : 'btn-primary'}`}
           style={{ borderRadius: '999px', padding: '8px 16px' }}
-          onClick={() => setTab('debts')}
+          onClick={() => {
+            if (adapter?.addSettlement) setShowAddSettlement(true);
+            else setTab('debts');
+          }}
         >
-          Settle Up
+          {t('gp.settleUp')}
         </button>
       </section>
 
-      {/* Always-Accessible Pinned Trip Info / Notes Strip */}
-      {hasTripTab && tab !== 'trip' && (
+      {/* Slim Warm-Tinted Trip Info Strip (shown only when trip info exists) */}
+      {hasTripTab && tab !== 'trip' && hasTripContent && (
         <button type="button" className="shell-trip-strip" aria-label="Group info" onClick={() => setTab('trip')}>
-          <div style={{ minWidth: 0, flex: 1 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span className="shell-trip-badge">Trip Info</span>
-              <span style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                {pinnedNoteObj ? pinnedNoteObj.title || 'Pinned note' : 'Notes, Stay & Lists'}
-              </span>
-            </div>
-            <div style={{ fontSize: '0.75rem', color: 'var(--text-dim)', marginTop: 3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {tripStripSummary}
-            </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: 1 }}>
+            <span className="shell-trip-badge">{t('gp.tripInfoTag')}</span>
+            <span style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {pinnedNoteObj ? (pinnedNoteObj.title || tripStripSummary) : tripStripSummary}
+            </span>
           </div>
-          <span style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--accent-text)', flexShrink: 0 }}>Open →</span>
+          <span style={{ fontSize: '0.76rem', fontWeight: 600, color: '#b45309', flexShrink: 0 }}>{t('gp.openArrow')}</span>
         </button>
       )}
 
@@ -842,13 +966,14 @@ function GroupPage({
       {/* ═══════════════ ACTIVITY TAB ═══════════════ */}
       {tab === 'expenses' && (
         <div className="tab-panel" key="expenses-panel">
-          {/* Inline Quick Add with Split Member Confirmation */}
+          {/* Compact Accent-Coded Quick Add */}
           <form className="shell-quick-add" onSubmit={handleQuickAdd}>
             <div className="shell-quick-add-row">
               <input
                 className="shell-qa-input"
-                placeholder="Quick add (e.g. Coffee, Uber)..."
+                placeholder={t('gp.quickAddPlaceholder')}
                 value={qaDesc}
+                onFocus={() => setQaExpanded(true)}
                 onChange={e => setQaDesc(e.target.value)}
                 maxLength={100}
               />
@@ -859,6 +984,7 @@ function GroupPage({
                 min="0.01"
                 placeholder="$0.00"
                 value={qaAmt}
+                onFocus={() => setQaExpanded(true)}
                 onChange={e => setQaAmt(e.target.value)}
               />
               <button
@@ -867,62 +993,64 @@ function GroupPage({
                 style={{ width: 'auto', padding: '7px 14px', borderRadius: 10 }}
                 disabled={qaSaving || !qaDesc.trim() || !(parseFloat(qaAmt) > 0)}
               >
-                {qaSaving ? 'Adding...' : '+ Add'}
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary btn-xs"
-                style={{ width: 'auto', padding: '7px 10px', borderRadius: 10 }}
-                onClick={() => { setEditingExpenseId(null); setDuplicateExpenseId(null); setShowAddExpense(true); }}
-              >
-                Itemized / More…
+                {qaSaving ? t('gp.adding') : t('gp.addBtn')}
               </button>
             </div>
-            <div className="shell-qa-confirm">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                <span style={{ color: 'var(--text-muted)' }}>Split among:</span>
-                <button
-                  type="button"
-                  onClick={() => setQaShowPicker(v => !v)}
-                  style={{
-                    border: 'none', borderRadius: '999px', padding: '2px 10px', cursor: 'pointer',
-                    background: 'var(--accent-soft)', color: 'var(--accent-text)', fontWeight: 600, fontSize: '0.74rem',
-                  }}
-                >
-                  {qaSummaryLabel} {qaShowPicker ? '▴' : '▾'}
-                </button>
-                {qaPerPerson > 0 && (
-                  <span style={{ color: 'var(--text-dim)', fontVariantNumeric: 'tabular-nums' }}>
-                    (${qaPerPerson.toFixed(2)}/ea{qaActiveHeads.length > 0 ? ` · ${qaActiveHeads.map(sg => sg.label).join(', ')} rolled up` : ''})
-                  </span>
-                )}
-              </div>
-              <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-xs"
-                  style={{ padding: '2px 8px', fontSize: '0.7rem', borderRadius: '999px', background: 'var(--surface2)' }}
-                  onClick={() => { setQaMembers((members || []).map(m => m.id)); setQaShowPicker(true); }}
-                >
-                  All
-                </button>
-                {(subgroups || []).map(sg => (
+            {(qaExpanded || qaDesc || qaAmt || qaShowPicker) && (
+              <div className="shell-qa-confirm">
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <span style={{ color: 'var(--text-muted)' }}>{t('gp.splitAmong')}</span>
                   <button
-                    key={sg.id}
+                    type="button"
+                    onClick={() => setQaShowPicker(v => !v)}
+                    style={{
+                      border: 'none', borderRadius: '999px', padding: '2px 10px', cursor: 'pointer',
+                      background: 'var(--accent-soft)', color: 'var(--accent-text)', fontWeight: 600, fontSize: '0.74rem',
+                    }}
+                  >
+                    {qaSummaryLabel} {qaShowPicker ? '▴' : '▾'}
+                  </button>
+                  {qaPerPerson > 0 && (
+                    <span style={{ color: 'var(--text-dim)', fontVariantNumeric: 'tabular-nums' }}>
+                      (${qaPerPerson.toFixed(2)}/ea{qaActiveHeads.length > 0 ? ` · ${qaActiveHeads.map(sg => sg.label).join(', ')} rolled up` : ''})
+                    </span>
+                  )}
+                </div>
+                <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <button
                     type="button"
                     className="btn btn-ghost btn-xs"
                     style={{ padding: '2px 8px', fontSize: '0.7rem', borderRadius: '999px', background: 'var(--surface2)' }}
-                    onClick={() => {
-                      const valid = (sg.member_ids || []).filter(id => members?.some(m => m.id === id));
-                      if (valid.length > 0) setQaMembers(valid);
-                      setQaShowPicker(true);
-                    }}
+                    onClick={() => { setQaMembers((members || []).map(m => m.id)); setQaShowPicker(true); }}
                   >
-                    {sg.label}
+                    {t('gp.all')}
                   </button>
-                ))}
+                  {(subgroups || []).map(sg => (
+                    <button
+                      key={sg.id}
+                      type="button"
+                      className="btn btn-ghost btn-xs"
+                      style={{ padding: '2px 8px', fontSize: '0.7rem', borderRadius: '999px', background: 'var(--surface2)' }}
+                      onClick={() => {
+                        const valid = (sg.member_ids || []).filter(id => members?.some(m => m.id === id));
+                        if (valid.length > 0) setQaMembers(valid);
+                        setQaShowPicker(true);
+                      }}
+                    >
+                      {sg.label}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-xs"
+                    style={{ width: 'auto', padding: '3px 9px', fontSize: '0.7rem', borderRadius: '999px' }}
+                    onClick={() => { setEditingExpenseId(null); setDuplicateExpenseId(null); setShowAddExpense(true); }}
+                  >
+                    {t('gp.itemizedMore')}
+                  </button>
+                </div>
               </div>
-            </div>
+            )}
             {qaShowPicker && (
               <div className="member-chips" style={{ marginTop: 8 }}>
                 {(members || []).map(m => {
@@ -956,7 +1084,7 @@ function GroupPage({
                 style={{ width: 'auto', borderRadius: '999px' }}
                 onClick={() => setActivitySub('list')}
               >
-                Expenses ({(expenses || []).length})
+                {t('gp.tabExpenses', { count: (expenses || []).length })}
               </button>
               <button
                 type="button"
@@ -964,7 +1092,7 @@ function GroupPage({
                 style={{ width: 'auto', borderRadius: '999px' }}
                 onClick={() => setActivitySub('summary')}
               >
-                Summary
+                {t('gp.tabSummary')}
               </button>
               {features.auditLog && (
                 <button
@@ -973,55 +1101,67 @@ function GroupPage({
                   style={{ width: 'auto', borderRadius: '999px' }}
                   onClick={() => setActivitySub('history')}
                 >
-                  History
+                  {t('gp.tabHistory')}
                 </button>
               )}
             </div>
             {activitySub === 'summary' && (
               <button type="button" className="btn btn-secondary btn-xs" style={{ width: 'auto' }} onClick={exportExpensesCsv} disabled={(expenses || []).length === 0}>
-                Export CSV
+                {t('gp.exportCsv')}
               </button>
             )}
           </div>
 
           {activitySub === 'list' && (
-            <>
+            <div className="shell-card" style={{ padding: 0 }}>
               {features.searchFilter && (expenses || []).length > 0 && (
-                <div style={{ marginBottom: 10 }}>
-                  <input
-                    className="form-input"
-                    placeholder="Search expenses..."
-                    value={searchQuery}
-                    onChange={e => setSearchQuery(e.target.value)}
-                    style={{ fontSize: '0.86rem', padding: '9px 12px' }}
-                  />
-                  <div style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
-                    <button className={`btn btn-xs ${activeFilters.mine ? 'btn-primary' : 'btn-secondary'}`}
+                <div className="shell-list-toolbar">
+                  <div className="shell-search-wrap">
+                    <span className="shell-search-icon" aria-hidden="true">🔍</span>
+                    <input
+                      className="shell-search-input"
+                      placeholder={t('gp.searchExpenses')}
+                      value={searchQuery}
+                      onChange={e => setSearchQuery(e.target.value)}
+                    />
+                    {searchQuery && (
+                      <button
+                        type="button"
+                        className="shell-search-clear"
+                        aria-label={t('gp.clear')}
+                        onClick={() => setSearchQuery('')}
+                      >
+                        ✕
+                      </button>
+                    )}
+                  </div>
+                  <div className="shell-filter-row">
+                    <button type="button" className={`btn btn-xs ${activeFilters.mine ? 'btn-primary' : 'btn-secondary'}`}
                       onClick={() => setActiveFilters(f => ({ ...f, mine: !f.mine }))}
-                      style={{ padding: '3px 10px', fontSize: '0.72rem', borderRadius: '999px' }}>
-                      {activeFilters.mine ? '✓ My expenses' : 'My expenses'}
+                      style={{ padding: '3px 10px', fontSize: '0.72rem', borderRadius: '999px', width: 'auto' }}>
+                      {activeFilters.mine ? `✓ ${t('gp.myExpenses')}` : t('gp.myExpenses')}
                     </button>
-                    <button className={`btn btn-xs ${activeFilters.recent30 ? 'btn-primary' : 'btn-secondary'}`}
+                    <button type="button" className={`btn btn-xs ${activeFilters.recent30 ? 'btn-primary' : 'btn-secondary'}`}
                       onClick={() => setActiveFilters(f => ({ ...f, recent30: !f.recent30 }))}
-                      style={{ padding: '3px 10px', fontSize: '0.72rem', borderRadius: '999px' }}>
-                      {activeFilters.recent30 ? '✓ Last 30 days' : 'Last 30 days'}
+                      style={{ padding: '3px 10px', fontSize: '0.72rem', borderRadius: '999px', width: 'auto' }}>
+                      {activeFilters.recent30 ? `✓ ${t('gp.last30Days')}` : t('gp.last30Days')}
                     </button>
-                    {Object.entries(CATEGORY_MAP).map(([key, cat]) => {
+                    {Object.entries(CATEGORY_MAP).map(([key]) => {
                       const catExps = (expenses || []).filter(e => e.category === key);
                       if (catExps.length === 0) return null;
                       const isActive = filterCategory === key;
                       return (
-                        <button key={key} className={`btn btn-xs ${isActive ? 'btn-primary' : 'btn-secondary'}`}
+                        <button type="button" key={key} className={`btn btn-xs ${isActive ? 'btn-primary' : 'btn-secondary'}`}
                           onClick={() => setFilterCategory(isActive ? null : key)}
-                          style={{ padding: '3px 10px', fontSize: '0.72rem', borderRadius: '999px' }}>
-                          {cat.label} ({catExps.length})
+                          style={{ padding: '3px 10px', fontSize: '0.72rem', borderRadius: '999px', width: 'auto' }}>
+                          {t(`cat.${key}`)} ({catExps.length})
                         </button>
                       );
                     })}
                     {(searchQuery || filterCategory || activeFilters.mine || activeFilters.recent30) && (
-                      <button className="btn btn-ghost btn-xs" style={{ padding: '3px 8px', fontSize: '0.72rem' }}
+                      <button type="button" className="btn btn-ghost btn-xs" style={{ padding: '3px 8px', fontSize: '0.72rem', width: 'auto' }}
                         onClick={() => { setSearchQuery(''); setFilterCategory(null); setActiveFilters({ mine: false, recent30: false }); }}>
-                        Clear
+                        {t('gp.clear')}
                       </button>
                     )}
                   </div>
@@ -1029,12 +1169,12 @@ function GroupPage({
               )}
 
               {filteredExpenses.length === 0 ? (
-                <div className="empty-state" style={{ marginTop: 16 }}>
-                  <p>{(expenses || []).length === 0 ? 'No expenses yet' : 'No matching expenses'}</p>
-                  {(expenses || []).length === 0 && <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>Use Quick Add above or tap + below</p>}
+                <div className="empty-state" style={{ margin: '24px 0' }}>
+                  <p>{(expenses || []).length === 0 ? t('gp.noExpensesYet') : t('gp.noMatchingExpenses')}</p>
+                  {(expenses || []).length === 0 && <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>{t('gp.noExpensesHint')}</p>}
                 </div>
               ) : (
-                <div className="shell-card" style={{ padding: 0 }}>
+                <>
                   {filteredExpenses.map((e, idx) => {
                     const isExpanded = expandedExpenseId === e.id;
                     const splitTypeLabel = { equal: 'Equal', itemized: 'Itemized', shares: 'Shares', nights: 'Per Day', exact: 'Exact', percentage: '%' }[getExpenseSplitType(e)] || getExpenseSplitType(e);
@@ -1093,7 +1233,7 @@ function GroupPage({
                           <div style={{ background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: 12, padding: '10px 12px' }}>
                           {e.category && (
                             <div className="expense-detail-row">
-                              <span className="expense-detail-label">Category</span>
+                              <span className="expense-detail-label">{t('exp.category')}</span>
                               <span style={{
                                 display: 'inline-block',
                                 fontSize: '0.68rem',
@@ -1291,7 +1431,7 @@ function GroupPage({
                           )}
                           {e.attachment_count > 0 && (
                             <div className="expense-detail-section" onClick={(ev) => ev.stopPropagation()}>
-                              <div className="expense-detail-label">Attachments (📎 {e.attachment_count})</div>
+                              <div className="expense-detail-label">{t('gp.attachmentsCount', { count: e.attachment_count })}</div>
                               {features.attachments && AttachmentManager && (
                                 <AttachmentManager {...attachmentProps} expenseId={e.id} readOnly />
                               )}
@@ -1308,9 +1448,9 @@ function GroupPage({
                     </div>
                     );
                   })}
-                </div>
+                </>
               )}
-            </>
+            </div>
           )}
 
           {activitySub === 'summary' && (
@@ -1391,104 +1531,157 @@ function GroupPage({
         </div>
       )}
 
-          {tab === 'debts' && (
+          {tab === 'debts' && (() => {
+            const allTx = transactions || [];
+            const myDebts = actor?.id
+              ? allTx
+                  .filter(d => d.from.id === actor.id || d.to.id === actor.id)
+                  .sort((a, b) => (a.from.id === actor.id ? 0 : 1) - (b.from.id === actor.id ? 0 : 1))
+              : [];
+            const otherDebts = actor?.id
+              ? allTx.filter(d => d.from.id !== actor.id && d.to.id !== actor.id)
+              : allTx;
+            const sortedPending = actor?.id
+              ? [...pendingSettlements].sort((a, b) => {
+                  const aMine = (a.from_id || a.fromId) === actor.id || (a.to_id || a.toId) === actor.id ? 0 : 1;
+                  const bMine = (b.from_id || b.fromId) === actor.id || (b.to_id || b.toId) === actor.id ? 0 : 1;
+                  return aMine - bMine;
+                })
+              : pendingSettlements;
+
+            const renderDebtRow = (d, { highlightActor = false } = {}) => {
+              const pairKey = `${d.from.id}|${d.to.id}`;
+              const toMember = members?.find(m => m.id === d.to.id);
+              const pendingForPair = pendingByPair[pairKey] || 0;
+              const isYouPaying = actor?.id && d.from.id === actor.id;
+              const isYouReceiving = actor?.id && d.to.id === actor.id;
+              return (
+                <div key={pairKey} className="debt-row">
+                  <div className="debt-info">
+                    <div className="debt-who">
+                      {highlightActor && isYouPaying ? (
+                        <><strong>{t('gp.you')}</strong> {t('gp.youOweName', { name: d.to.name })}</>
+                      ) : highlightActor && isYouReceiving ? (
+                        <>{t('gp.owesYou', { name: d.from.name })}</>
+                      ) : (
+                        <>{t('gp.owesName', { from: d.from.name, to: d.to.name })}</>
+                      )}
+                      {pendingForPair > 0 && (
+                        <span style={{ marginLeft: 8, fontSize: '0.72rem', color: 'var(--amber)', fontWeight: 600 }}>
+                          {t('gp.pendingAmt', { amount: pendingForPair.toFixed(2) })}
+                        </span>
+                      )}
+                    </div>
+                    <div className={`debt-amount ${highlightActor && isYouReceiving ? 'balance-positive' : 'balance-negative'}`}>
+                      {highlightActor && isYouReceiving ? '+' : '−'}{d.amount.toFixed(2)}
+                    </div>
+                  </div>
+                  <div className="debt-pay">
+                    {toMember?.venmo_link && (() => {
+                      const v = String(toMember.venmo_link).trim();
+                      const url = /^https?:\/\//i.test(v) ? v : `https://${v}`;
+                      if (!/^https?:\/\/(www\.)?venmo\.com\//i.test(url)) return null;
+                      return (
+                        <a
+                          className="pay-link pay-venmo"
+                          title="Open in Venmo"
+                          href={url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          Venmo
+                        </a>
+                      );
+                    })()}
+                    {toMember?.zelle_handle && (
+                      <button
+                        className="pay-link pay-zelle"
+                        title="Tap to copy Zelle info"
+                        onClick={async () => {
+                          const ok = await copyText(toMember.zelle_handle);
+                          if (ok) {
+                            setCopiedPay(pairKey);
+                            setTimeout(() => setCopiedPay(null), 2000);
+                          }
+                        }}
+                      >
+                        {copiedPay === pairKey ? t('gp.copied') : `Zelle: ${toMember.zelle_handle}`}
+                      </button>
+                    )}
+                    {adapter?.addSettlement && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-xs"
+                        style={{ width: 'auto', borderRadius: '999px' }}
+                        disabled={pendingForPair >= d.amount - 0.01}
+                        onClick={() => handleQuickMarkPaid(d)}
+                      >
+                        {pendingForPair >= d.amount - 0.01 ? t('gp.pending') : t('gp.markPaid')}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            };
+
+            const copySummaryBtn = (
+              <button
+                type="button"
+                className="btn btn-secondary btn-xs"
+                style={{ width: 'auto' }}
+                onClick={copySettlementSummary}
+              >
+                {copiedSummary ? t('gp.copiedSummary') : t('gp.copySummary')}
+              </button>
+            );
+
+            return (
             <div className="tab-panel" key="debts-panel">
             <>
               {allSettled && pendingSettlements.length === 0 ? (
                 <div className="all-settled">
                   <span className="icon">🎉</span>
-                  <h3>All settled!</h3>
-                  <p>Everyone is even</p>
+                  <h3>{t('gp.allSettledTitle')}</h3>
+                  <p>{t('gp.allSettledSub')}</p>
                 </div>
               ) : (
                 <>
-                  {(transactions || []).length > 0 && (
+                  {allTx.length > 0 && actor?.id && (
                     <div className="card">
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                        <div className="card-title" style={{ marginBottom: 0 }}>Who owes whom</div>
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-xs"
-                          style={{ width: 'auto' }}
-                          onClick={copySettlementSummary}
-                        >
-                          {copiedSummary ? '✓ Copied summary' : 'Copy summary'}
-                        </button>
+                        <div className="card-title" style={{ marginBottom: 0 }}>{t('gp.yourSettlements')}</div>
+                        {copySummaryBtn}
                       </div>
-                      {(transactions || []).map((d, i) => {
-                        const fromMember = members?.find(m => m.id === d.from.id);
-                        const toMember = members?.find(m => m.id === d.to.id);
-                        const pendingForPair = pendingByPair[`${d.from.id}|${d.to.id}`] || 0;
-                        return (
-                          <div key={i} className="debt-row">
-                            <div className="debt-info">
-                              <div className="debt-who">
-                                <strong>{d.from.name}</strong> owes <strong>{d.to.name}</strong>
-                                {pendingForPair > 0 && (
-                                  <span style={{ marginLeft: 8, fontSize: '0.72rem', color: 'var(--amber)', fontWeight: 600 }}>
-                                    ${pendingForPair.toFixed(2)} pending
-                                  </span>
-                                )}
-                              </div>
-                              <div className="debt-amount balance-negative">−{d.amount.toFixed(2)}</div>
-                            </div>
-                            <div className="debt-pay">
-                              {toMember?.venmo_link && (() => {
-                                const v = String(toMember.venmo_link).trim();
-                                const url = /^https?:\/\//i.test(v) ? v : `https://${v}`;
-                                if (!/^https?:\/\/(www\.)?venmo\.com\//i.test(url)) return null;
-                                return (
-                                  <a
-                                    className="pay-link pay-venmo"
-                                    title="Open in Venmo"
-                                    href={url}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                  >
-                                    Venmo
-                                  </a>
-                                );
-                              })()}
-                              {toMember?.zelle_handle && (
-                                <button
-                                  className="pay-link pay-zelle"
-                                  title="Tap to copy Zelle info"
-                                  onClick={() => {
-                                    navigator.clipboard.writeText(toMember.zelle_handle);
-                                    setCopiedPay(`zelle-${i}`);
-                                    setTimeout(() => setCopiedPay(null), 2000);
-                                  }}
-                                >
-                                  {copiedPay === `zelle-${i}` ? '✓ Copied' : `Zelle: ${toMember.zelle_handle}`}
-                                </button>
-                              )}
-                              {adapter?.addSettlement && (
-                                <button
-                                  type="button"
-                                  className="btn btn-secondary btn-xs"
-                                  style={{ width: 'auto', borderRadius: '999px' }}
-                                  disabled={pendingForPair >= d.amount - 0.01}
-                                  onClick={() => handleQuickMarkPaid(d)}
-                                >
-                                  {pendingForPair >= d.amount - 0.01 ? 'Pending' : 'Mark paid'}
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })}
+                      {myDebts.length > 0 ? (
+                        myDebts.map(d => renderDebtRow(d, { highlightActor: true }))
+                      ) : (
+                        <div style={{ fontSize: '0.86rem', color: 'var(--green)', fontWeight: 500, padding: '6px 0' }}>
+                          {t('gp.allSettledUpYou')}
+                        </div>
+                      )}
                     </div>
                   )}
-                  {pendingSettlements.length > 0 && (
+                  {otherDebts.length > 0 && (
                     <div className="card">
-                      <div className="card-title">Pending</div>
-                      {pendingSettlements.map(s => {
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                        <div className="card-title" style={{ marginBottom: 0 }}>
+                          {actor?.id ? t('gp.everyoneElse') : t('gp.whoOwesWhom')}
+                        </div>
+                        {!actor?.id && copySummaryBtn}
+                      </div>
+                      {otherDebts.map(d => renderDebtRow(d))}
+                    </div>
+                  )}
+                  {sortedPending.length > 0 && (
+                    <div className="card">
+                      <div className="card-title">{t('gp.pendingSection')}</div>
+                      {sortedPending.map(s => {
                         const fromName = s.from_name || members?.find(m => m.id === (s.from_id || s.fromId))?.name || '?';
                         const toName = s.to_name || members?.find(m => m.id === (s.to_id || s.toId))?.name || '?';
                         return (
                           <div key={s.id} className="settlement-item">
                             <div>
-                              <div style={{ fontWeight: 600, fontSize: '0.9rem' }}>{fromName} paid {toName}</div>
+                              <div style={{ fontWeight: 600, fontSize: '0.9rem' }}>{t('gp.paidSentence', { from: fromName, to: toName })}</div>
                               <div style={{ fontSize: '0.82rem', color: 'var(--text-dim)' }}>${s.amount.toFixed(2)}</div>
                             </div>
                             <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
@@ -1499,7 +1692,7 @@ function GroupPage({
                                 </>
                               )}
                               {adapter.cancelSettlement && (
-                                <button className="btn btn-danger-outline btn-xs" onClick={() => cancelSettlement(s.id)} title="Cancel this record">🗑 Cancel</button>
+                                <button className="btn btn-danger-outline btn-xs" onClick={() => cancelSettlement(s.id)} title="Cancel this record">{t('common.cancel')}</button>
                               )}
                             </div>
                           </div>
@@ -1513,7 +1706,7 @@ function GroupPage({
                     return (
                       <div className="card">
                         <div className="card-title" style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }} onClick={() => setShowConfirmed(v => !v)}>
-                          <span>Confirmed ({confirmedList.length}) {showConfirmed ? '▾' : '▸'}</span>
+                          <span>{t('gp.confirmedCount', { count: confirmedList.length })} {showConfirmed ? '▾' : '▸'}</span>
                         </div>
                         {showConfirmed && confirmedList.map(s => {
                           const fromName = s.from_name || members?.find(m => m.id === (s.from_id || s.fromId))?.name || '?';
@@ -1533,19 +1726,15 @@ function GroupPage({
                   })()}
                 </>
               )}
-              {!allSettled && (transactions || []).length > 0 && (
-                <div style={{ padding: '8px 16px' }}>
-                  <button className="btn btn-primary" onClick={() => setShowAddSettlement(true)}>Record settlement</button>
-                </div>
-              )}
             </>
           </div>
-          )}
+          );
+          })()}
 
           {tab === 'people' && (
             <div className="tab-panel" key="people-panel" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-              {/* High-trust inline Add Person bar */}
-              {adapter?.addMember && (
+              {/* High-trust inline Add Person bar (hidden for non-admins when roster is locked) */}
+              {adapter?.addMember && (!rosterLocked || isAdmin) && (
                 <form
                   className="shell-card"
                   style={{ padding: '10px 12px', display: 'flex', alignItems: 'center', gap: 8 }}
@@ -1556,7 +1745,7 @@ function GroupPage({
                 >
                   <input
                     className="shell-qa-input"
-                    placeholder="Add person to trip (anyone in group can manage)..."
+                    placeholder={t('gp.addPersonPlaceholder')}
                     value={newMember}
                     onChange={e => setNewMember(e.target.value)}
                     maxLength={30}
@@ -1567,7 +1756,7 @@ function GroupPage({
                     style={{ width: 'auto', padding: '7px 14px', borderRadius: 10 }}
                     disabled={!newMember.trim()}
                   >
-                    + Add person
+                    + {t('gp.addPersonBtn')}
                   </button>
                 </form>
               )}
@@ -1577,8 +1766,8 @@ function GroupPage({
                 <div className="shell-card" style={{ padding: 14 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, gap: 8 }}>
                     <div>
-                      <div style={{ fontSize: '0.88rem', fontWeight: 700, color: 'var(--text)' }}>Households &amp; Shortcuts</div>
-                      <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>Roll family charges onto 1 payer, or save carpool shortcuts</div>
+                      <div style={{ fontSize: '0.88rem', fontWeight: 700, color: 'var(--text)' }}>{t('gp.householdsTitle')}</div>
+                      <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>{t('gp.householdsSub')}</div>
                     </div>
                     <button
                       type="button"
@@ -1595,12 +1784,12 @@ function GroupPage({
                         setShowSubgroupModal(true);
                       }}
                     >
-                      + Subgroup
+                      {t('gp.subgroupBtn')}
                     </button>
                   </div>
                   {subgroups.length === 0 ? (
                     <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                      No subgroups yet. Create one to group a family (billed to 1 head) or a frequent set of travelers.
+                      {t('gp.subgroupsEmpty')}
                     </div>
                   ) : (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -1621,14 +1810,14 @@ function GroupPage({
                                     fontSize: '0.7rem', fontWeight: 600, padding: '1px 8px', borderRadius: '999px',
                                     background: 'var(--accent-soft)', color: 'var(--accent-text)',
                                   }}>
-                                    Billed to {headNames}
+                                    {t('gp.billedTo', { names: headNames })}
                                   </span>
                                 ) : (
                                   <span style={{
                                     fontSize: '0.7rem', fontWeight: 500, padding: '1px 8px', borderRadius: '999px',
                                     background: 'var(--surface)', color: 'var(--text-muted)', border: '1px solid var(--border)',
                                   }}>
-                                    Shortcut
+                                    {t('gp.shortcutTag')}
                                   </span>
                                 )}
                               </div>
@@ -1785,18 +1974,18 @@ function GroupPage({
                             />
                           </div>
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginTop: 2 }}>
-                            {adapter?.removeMember ? (
+                            {adapter?.removeMember && (!rosterLocked || isAdmin) ? (
                               <button
                                 type="button"
                                 className="btn btn-xs"
                                 style={{ width: 'auto', background: 'var(--red-dim)', color: 'var(--red)' }}
                                 onClick={() => removeMember(m.id, m.name)}
                               >
-                                Remove {m.name}
+                                {t('gp.removeName', { name: m.name })}
                               </button>
                             ) : <span />}
                             <button type="submit" className="btn btn-primary btn-xs" style={{ width: 'auto' }} disabled={savingMemberEdit || !memberEditDraft.name.trim()}>
-                              {savingMemberEdit ? 'Saving...' : 'Save changes'}
+                              {savingMemberEdit ? t('common.saving') : t('gp.saveChanges')}
                             </button>
                           </div>
                         </form>
@@ -1840,14 +2029,14 @@ function GroupPage({
                 className={`shell-dock-tab ${tab === 'expenses' ? 'active' : ''}`}
                 onClick={() => setTab('expenses')}
               >
-                Activity
+                {t('gp.dockActivity')}
               </button>
               <button
                 type="button"
                 className={`shell-dock-tab ${tab === 'debts' ? 'active' : ''}`}
                 onClick={() => setTab('debts')}
               >
-                Settle{pendingSettlements.length > 0 ? ` (${pendingSettlements.length})` : ''}
+                {t('gp.dockSettle')}{pendingSettlements.length > 0 ? ` (${pendingSettlements.length})` : ''}
               </button>
               <button
                 type="button"
@@ -1863,7 +2052,7 @@ function GroupPage({
                 className={`shell-dock-tab ${tab === 'people' ? 'active' : ''}`}
                 onClick={() => setTab('people')}
               >
-                People
+                {t('gp.dockPeople')}
               </button>
               {hasTripTab && (
                 <button
@@ -1871,7 +2060,7 @@ function GroupPage({
                   className={`shell-dock-tab ${tab === 'trip' ? 'active' : ''}`}
                   onClick={() => setTab('trip')}
                 >
-                  Trip
+                  {t('gp.dockTrip')}
                 </button>
               )}
             </div>
@@ -2075,18 +2264,18 @@ function GroupPage({
                 </div>
                 <div style={{ fontSize: '0.76rem', color: 'var(--text-dim)', marginTop: 6 }}>
                   {selectedHeadNames.length === 0 ? (
-                    'Quick selection shortcut — everyone pays their own share.'
+                    t('gp.subgroupHeadsNone')
                   ) : selectedHeadNames.length === 1 ? (
-                    <>All charges for this subgroup will be billed to <strong style={{ color: 'var(--text)' }}>{selectedHeadNames[0]}</strong>.</>
+                    t('gp.subgroupHeadsOne', { name: selectedHeadNames[0] })
                   ) : (
-                    <>All charges for this subgroup will be split equally between <strong style={{ color: 'var(--text)' }}>{selectedHeadNames.join(', ')}</strong>.</>
+                    t('gp.subgroupHeadsMany', { names: selectedHeadNames.join(', ') })
                   )}
                 </div>
               </div>
               <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 8 }}>
-                <button type="button" className="btn btn-secondary" style={{ width: 'auto' }} onClick={() => setShowSubgroupModal(false)}>Cancel</button>
+                <button type="button" className="btn btn-secondary" style={{ width: 'auto' }} onClick={() => setShowSubgroupModal(false)}>{t('common.cancel')}</button>
                 <button type="submit" className="btn btn-primary" style={{ width: 'auto' }} disabled={sgSaving}>
-                  {sgSaving ? 'Saving...' : editingSubgroup ? 'Save Subgroup' : 'Create Subgroup'}
+                  {sgSaving ? t('common.saving') : editingSubgroup ? t('gp.saveSubgroup') : t('gp.createSubgroup')}
                 </button>
               </div>
             </form>
@@ -2103,6 +2292,187 @@ function GroupPage({
           onClose={() => setShowAddSettlement(false)}
           onSaved={() => { setShowAddSettlement(false); if (onRefresh) onRefresh(); }}
         />
+      )}
+      {showAccessModal && features.admin && isAdmin && adapter.updateGroupSettings && (
+        <div className="modal-backdrop" onClick={() => setShowAccessModal(false)}>
+          <div className="modal" onClick={e => e.stopPropagation()} style={{ maxWidth: 440 }}>
+            <div className="modal-header">
+              <div className="modal-title">{t('gp.accessModalTitle')}</div>
+              <button type="button" className="btn btn-ghost btn-xs" onClick={() => setShowAccessModal(false)}>✕</button>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: '0.88rem' }}>{t('home.retention')}</div>
+                  <div style={{ fontSize: '0.76rem', color: 'var(--text-dim)' }}>
+                    {group?.retention_mode === 'evergreen' ? t('admin.retentionSubEvergreen') : t('admin.retentionSub90')}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-xs"
+                  style={{ width: 'auto' }}
+                  disabled={accessBusy}
+                  onClick={async () => {
+                    const next = group?.retention_mode === 'evergreen' ? 'auto_archive' : 'evergreen';
+                    setAccessBusy(true);
+                    try { await adapter.updateGroupSettings({ retention_mode: next }); if (onRefresh) onRefresh(); }
+                    catch (err) { setError(err.message); }
+                    finally { setAccessBusy(false); }
+                  }}
+                >
+                  {group?.retention_mode === 'evergreen' ? t('admin.setAutoArchive90') : t('admin.setEvergreen')}
+                </button>
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: '0.88rem' }}>{t('admin.defaultLangLabel')}</div>
+                  <div style={{ fontSize: '0.76rem', color: 'var(--text-dim)' }}>
+                    {t('admin.defaultLangSub')}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-xs"
+                  style={{ width: 'auto' }}
+                  disabled={accessBusy}
+                  onClick={async () => {
+                    const next = group?.default_lang === 'zh' ? 'en' : 'zh';
+                    setAccessBusy(true);
+                    try { await adapter.updateGroupSettings({ default_lang: next }); if (onRefresh) onRefresh(); }
+                    catch (err) { setError(err.message); }
+                    finally { setAccessBusy(false); }
+                  }}
+                >
+                  {group?.default_lang === 'zh' ? t('home.langZh') : t('home.langEn')}
+                </button>
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: '0.88rem' }}>{t('admin.archiveStatus')}</div>
+                  <div style={{ fontSize: '0.76rem', color: 'var(--text-dim)' }}>
+                    {group?.is_archived ? t('admin.archivedMembers410') : t('admin.active')}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-xs"
+                  style={{ width: 'auto' }}
+                  disabled={accessBusy}
+                  onClick={async () => {
+                    setAccessBusy(true);
+                    try {
+                      if (group?.is_archived) await adapter.reopenGroup();
+                      else await adapter.archiveGroup();
+                      if (onRefresh) onRefresh();
+                    } catch (err) { setError(err.message); }
+                    finally { setAccessBusy(false); }
+                  }}
+                >
+                  {group?.is_archived ? t('admin.reopen90') : t('admin.archiveNow')}
+                </button>
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: '0.88rem' }}>{t('admin.inviteLink')}</div>
+                  <div style={{ fontSize: '0.76rem', color: 'var(--text-dim)' }}>
+                    {group?.invite_enabled ? t('admin.enabledForMembers') : t('admin.paused')}
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-xs"
+                    style={{ width: 'auto' }}
+                    disabled={accessBusy}
+                    onClick={async () => {
+                      setAccessBusy(true);
+                      try { await adapter.updateGroupSettings({ invite_enabled: !group?.invite_enabled }); if (onRefresh) onRefresh(); }
+                      catch (err) { setError(err.message); }
+                      finally { setAccessBusy(false); }
+                    }}
+                  >
+                    {group?.invite_enabled ? t('admin.pauseInvites') : t('admin.resumeInvites')}
+                  </button>
+                  {adapter.rotateInvite && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-xs"
+                      style={{ width: 'auto' }}
+                      disabled={accessBusy}
+                      onClick={async () => {
+                        setAccessBusy(true);
+                        try { await adapter.rotateInvite(); if (onRefresh) onRefresh(); }
+                        catch (err) { setError(err.message); }
+                        finally { setAccessBusy(false); }
+                      }}
+                    >
+                      {t('admin.rotateLink')}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: '0.88rem' }}>{t('admin.memberRoster')}</div>
+                  <div style={{ fontSize: '0.76rem', color: 'var(--text-dim)' }}>
+                    {group?.roster_locked ? t('admin.rosterLockedDesc') : t('admin.rosterOpenDesc')}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-xs"
+                  style={{ width: 'auto' }}
+                  disabled={accessBusy}
+                  onClick={async () => {
+                    setAccessBusy(true);
+                    try { await adapter.updateGroupSettings({ roster_locked: !group?.roster_locked }); if (onRefresh) onRefresh(); }
+                    catch (err) { setError(err.message); }
+                    finally { setAccessBusy(false); }
+                  }}
+                >
+                  {group?.roster_locked ? t('admin.unlockRoster') : t('admin.lockRoster')}
+                </button>
+              </div>
+
+              {adapter.revokeGroupAccess && (
+                <div style={{ borderTop: '1px solid var(--border)', paddingTop: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                  <div>
+                    <div style={{ fontWeight: 600, fontSize: '0.88rem' }}>{t('admin.resetAccess')}</div>
+                    <div style={{ fontSize: '0.76rem', color: 'var(--text-dim)' }}>
+                      {t('admin.resetAccessSub')}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-xs"
+                    style={{ width: 'auto', background: 'var(--red-dim)', color: 'var(--red)', borderRadius: '999px', padding: '6px 12px', fontWeight: 600 }}
+                    disabled={accessBusy}
+                    onClick={() => {
+                      askConfirm(
+                        t('admin.revokeConfirmTitle'),
+                        t('admin.revokeConfirmMsg', { name: group?.name }),
+                        async () => {
+                          setAccessBusy(true);
+                          try { await adapter.revokeGroupAccess(); if (onRefresh) onRefresh(); }
+                          catch (err) { setError(err.message); }
+                          finally { setAccessBusy(false); }
+                        },
+                        t('admin.revokeConfirmBtn')
+                      );
+                    }}
+                  >
+                    {t('admin.revokeConfirmBtn')}
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

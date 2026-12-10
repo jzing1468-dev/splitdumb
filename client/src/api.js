@@ -81,11 +81,19 @@ async function memberRequest(groupCode, url, options = {}) {
 export const api = {
   me: () => request('/auth/me'),
 
-  createGroup: (name, passcode) => request('/groups', { method: 'POST', body: JSON.stringify({ name, passcode }) }),
+  createGroup: (name, opts = {}) => request('/groups', { method: 'POST', body: JSON.stringify({ name, ...opts }) }),
   getGroup: (code) => request(`/groups/${code}`),
   deleteGroup: (code) => request(`/groups/${code}`, { method: 'DELETE' }),
   // memberRequest so the rename is attributed to the acting member in the audit log
   updateGroup: (code, data) => memberRequest(code, `/groups/${code}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  updateGroupSettings: (code, data) => request(`/groups/${code}/settings`, { method: 'PATCH', body: JSON.stringify(data) }),
+  archiveGroup: (code) => request(`/groups/${code}/archive`, { method: 'POST' }),
+  reopenGroup: (code) => request(`/groups/${code}/reopen`, { method: 'POST' }),
+  rotateInvite: (code) => request(`/groups/${code}/invite/rotate`, { method: 'POST' }),
+  revokeGroupAccess: (code) => request(`/groups/${code}/access/revoke`, { method: 'POST' }),
+
+  getInviteStatus: (token) => request(`/invite/${encodeURIComponent(token)}/status`),
+  redeemInvite: (token) => request(`/invite/${encodeURIComponent(token)}/redeem`, { method: 'POST' }),
 
   addMember: (code, name) => memberRequest(code, `/groups/${code}/members`, { method: 'POST', body: JSON.stringify({ name }) }),
   editMember: (code, id, data) => memberRequest(code, `/groups/${code}/members/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
@@ -143,7 +151,5 @@ export const api = {
     if (!res.ok) throw new Error(data.error || 'Upload failed');
     return data;
   },
-  deleteAttachment: (id, code) => code
-    ? memberRequest(code, `/attachments/${id}`, { method: 'DELETE' })
-    : request(`/attachments/${id}`, { method: 'DELETE' }),
+  deleteAttachment: (code, id) => memberRequest(code, `/groups/${code}/attachments/${id}`, { method: 'DELETE' }),
 };

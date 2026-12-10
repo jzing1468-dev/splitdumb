@@ -1,22 +1,39 @@
 import { useState, useMemo } from 'react';
 import NumberInput from './NumberInput';
+import { useI18n } from './i18n';
+import { copyText } from './clipboard';
 
 /**
  * Shared AddSettlement — pure React, receives data and callbacks as props.
  *
  * Props:
- *   - members: array of { id, name, color }
+ *   - members: array of { id, name, color, venmo_link, zelle_handle }
  *   - debts: array of { from: { id, name }, to: { id, name }, amount }
  *   - adapter: { addSettlement: async (data) => settlement }
  *   - onClose: () => void
  *   - onSaved: () => void
  */
 function AddSettlement({ members, debts, adapter, actor, onClose, onSaved }) {
-  const actorDebt = debts.find(d => d.from.id === actor?.id);
-  const [fromId, setFromId] = useState(actorDebt?.from?.id || debts[0]?.from?.id || '');
-  const [toId, setToId] = useState(actorDebt?.to?.id || debts[0]?.to?.id || '');
-  const [amount, setAmount] = useState((actorDebt || debts[0])?.amount?.toString() || '');
+  const { t } = useI18n();
+  const initialFromId = actor?.id || debts[0]?.from?.id || members?.[0]?.id || '';
+  const initialDebt = debts.find(d => d.from.id === initialFromId);
+  const initialToId = initialDebt?.to?.id
+    || debts.find(d => d.to.id !== initialFromId)?.to?.id
+    || members?.find(m => m.id !== initialFromId)?.id
+    || '';
+  const initialAmount = (() => {
+    if (!initialFromId || !initialToId) return '';
+    const pairSum = debts
+      .filter(d => d.from.id === initialFromId && d.to.id === initialToId)
+      .reduce((sum, d) => sum + d.amount, 0);
+    return pairSum > 0 ? pairSum.toString() : '';
+  })();
+
+  const [fromId, setFromId] = useState(initialFromId);
+  const [toId, setToId] = useState(initialToId);
+  const [amount, setAmount] = useState(initialAmount);
   const [saving, setSaving] = useState(false);
+  const [copiedZelle, setCopiedZelle] = useState(false);
   const [error, setError] = useState('');
 
   // Amount currently suggested for this pair (0 if the suggestion has no such pair)
@@ -28,9 +45,26 @@ function AddSettlement({ members, debts, adapter, actor, onClose, onSaved }) {
 
   const handleFromChange = (fid) => {
     setFromId(fid);
+    setCopiedZelle(false);
     const owed = debts.filter(d => d.from.id === fid);
-    if (owed.length > 0) { setToId(owed[0].to.id); setAmount(owed[0].amount.toString()); }
-    else { setToId(''); setAmount(''); }
+    if (owed.length > 0) {
+      setToId(owed[0].to.id);
+      setAmount(owed[0].amount.toString());
+    } else {
+      const nextTo = members?.find(m => m.id !== fid)?.id || '';
+      setToId(nextTo);
+      setAmount('');
+    }
+  };
+
+  const handleToChange = (tid) => {
+    setToId(tid);
+    setCopiedZelle(false);
+    if (!fromId || !tid) return;
+    const pairSum = debts
+      .filter(d => d.from.id === fromId && d.to.id === tid)
+      .reduce((sum, d) => sum + d.amount, 0);
+    if (pairSum > 0) setAmount(pairSum.toString());
   };
 
   const handleSubmit = async (e) => {
@@ -53,22 +87,29 @@ function AddSettlement({ members, debts, adapter, actor, onClose, onSaved }) {
   };
 
   const getMember = (id) => members?.find(m => m.id === id);
+  const payee = getMember(toId);
+  const payeeVenmoUrl = (() => {
+    if (!payee?.venmo_link) return null;
+    const v = String(payee.venmo_link).trim();
+    const url = /^https?:\/\//i.test(v) ? v : `https://${v}`;
+    return /^https?:\/\/(www\.)?venmo\.com\//i.test(url) ? url : null;
+  })();
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal" onClick={e => e.stopPropagation()}>
         <div className="modal-header">
-          <h2 className="modal-title">Record settlement</h2>
-          <button className="modal-close" onClick={onClose}>✕</button>
+          <h2 className="modal-title">{t('settle.title')}</h2>
+          <button type="button" className="modal-close" onClick={onClose}>✕</button>
         </div>
 
         {error && <div className="error" style={{ margin: '0 0 14px' }}>{error}</div>}
 
         <form onSubmit={handleSubmit}>
           <div className="form-group">
-            <label className="form-label">From</label>
+            <label className="form-label">{t('settle.from')}</label>
             <select className="form-input" value={fromId} onChange={e => handleFromChange(e.target.value)}>
-              <option value="">Who paid?</option>
+              <option value="">{t('settle.whoPaid')}</option>
               {members?.map(m => (
                 <option key={m.id} value={m.id}>{m.name}</option>
               ))}
@@ -76,27 +117,68 @@ function AddSettlement({ members, debts, adapter, actor, onClose, onSaved }) {
           </div>
 
           <div className="form-group">
-            <label className="form-label">To</label>
-            <select className="form-input" value={toId} onChange={e => setToId(e.target.value)}>
-              <option value="">Who received it?</option>
+            <label className="form-label">{t('settle.to')}</label>
+            <select className="form-input" value={toId} onChange={e => handleToChange(e.target.value)}>
+              <option value="">{t('settle.whoReceived')}</option>
               {members?.filter(m => m.id !== fromId).map(m => (
                 <option key={m.id} value={m.id}>{m.name}</option>
               ))}
             </select>
           </div>
 
+          {payee && (
+            <div style={{ background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: '10px 12px', marginBottom: 14 }}>
+              <div style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--text-muted)', marginBottom: 6 }}>
+                {t('settle.paymentInfo', { name: payee.name })}
+              </div>
+              {payeeVenmoUrl || payee.zelle_handle ? (
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                  {payeeVenmoUrl && (
+                    <a
+                      className="pay-link pay-venmo"
+                      href={payeeVenmoUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      Venmo
+                    </a>
+                  )}
+                  {payee.zelle_handle && (
+                    <button
+                      type="button"
+                      className="pay-link pay-zelle"
+                      onClick={async () => {
+                        const ok = await copyText(payee.zelle_handle);
+                        if (ok) {
+                          setCopiedZelle(true);
+                          setTimeout(() => setCopiedZelle(false), 2000);
+                        }
+                      }}
+                    >
+                      {copiedZelle ? t('gp.copied') : `Zelle: ${payee.zelle_handle}`}
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div style={{ fontSize: '0.78rem', color: 'var(--text-dim)' }}>
+                  {t('settle.noPaymentInfo', { name: payee.name })}
+                </div>
+              )}
+            </div>
+          )}
+
           <div className="form-group">
-            <label className="form-label">Amount</label>
+            <label className="form-label">{t('settle.amount')}</label>
             <NumberInput step="0.01" min="0.01" placeholder="0.00"
               value={amount} onChange={e => setAmount(e.target.value)} />
             {outstanding > 0 ? (
               <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: 4 }}>
-                Suggested for this pair: ${outstanding.toFixed(2)}
+                {t('settle.suggested', { amount: outstanding.toFixed(2) })}
               </div>
             ) : (
               fromId && toId && (
                 <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: 4 }}>
-                  No suggested debt between these two — a payment here nets against other balances once confirmed
+                  {t('settle.noSuggested')}
                 </div>
               )
             )}
@@ -104,17 +186,22 @@ function AddSettlement({ members, debts, adapter, actor, onClose, onSaved }) {
 
           {fromId && toId && amount && (
             <div style={{ background: 'var(--surface2)', borderRadius: 'var(--radius-sm)', padding: 12, marginBottom: 14 }}>
-              <label className="form-label" style={{ fontSize: '0.72rem', marginBottom: 4 }}>Preview</label>
+              <label className="form-label" style={{ fontSize: '0.72rem', marginBottom: 4 }}>{t('settle.preview')}</label>
               <div style={{ fontSize: '0.85rem' }}>
-                <strong>{getMember(fromId)?.name}</strong> paid <strong>{getMember(toId)?.name}</strong>{' '}
+                <strong>{getMember(fromId)?.name}</strong> → <strong>{getMember(toId)?.name}</strong>{' '}
                 <span style={{ fontWeight: 700 }}>${parseFloat(amount || 0).toFixed(2)}</span>
               </div>
             </div>
           )}
 
-          <button className="btn btn-primary" type="submit" disabled={saving}>
-            {saving ? 'Saving...' : 'Record settlement'}
-          </button>
+          <div style={{ display: 'flex', gap: 10 }}>
+            <button className="btn btn-secondary" type="button" onClick={onClose} style={{ flex: '0 0 auto', width: 'auto' }}>
+              {t('common.cancel')}
+            </button>
+            <button className="btn btn-primary" type="submit" disabled={saving} style={{ flex: 1 }}>
+              {saving ? t('common.saving') : t('settle.title')}
+            </button>
+          </div>
         </form>
       </div>
     </div>

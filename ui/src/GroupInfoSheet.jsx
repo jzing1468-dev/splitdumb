@@ -28,15 +28,17 @@ import NotesWorkspace from './NotesWorkspace';
 import StayView from './StayView';
 import TravelPlansView from './TravelPlansView';
 import ListsView from './ListsView';
+import { useI18n } from './i18n';
 
-const SECTIONS = [
-  { key: 'notes', label: 'Notes' },
-  { key: 'stay', label: 'Stay' },
-  { key: 'lists', label: 'Lists' },
-  { key: 'arrivals', label: 'Arrivals' },
+const SECTION_KEYS = [
+  { key: 'notes', labelKey: 'trip.notes' },
+  { key: 'stay', labelKey: 'trip.stay' },
+  { key: 'lists', labelKey: 'trip.lists' },
+  { key: 'arrivals', labelKey: 'trip.arrivals' },
 ];
 
 function GroupInfoSheet({ open, onClose, info, loading, error, notes = [], members = [], actor, adapter, onRefresh, onRefreshInfo, inline = false, onLogExpense }) {
+  const { t } = useI18n();
   const [section, setSection] = useState(inline ? 'notes' : 'stay');
   const [localInfo, setLocalInfo] = useState(null);
   const [confirmState, setConfirmState] = useState(null);
@@ -174,27 +176,26 @@ function GroupInfoSheet({ open, onClose, info, loading, error, notes = [], membe
             <input
               className="form-input"
               style={{ flex: 1, padding: '8px 12px', fontSize: '0.84rem' }}
-              placeholder="Jot a quick note, door code, or paste a link..."
+              placeholder={t('trip.quickNotePlaceholder')}
               value={quickNoteText}
               onChange={e => setQuickNoteText(e.target.value)}
             />
             <button type="submit" className="btn btn-primary btn-xs" style={{ width: 'auto', padding: '7px 12px' }} disabled={quickSaving || !quickNoteText.trim()}>
-              {quickSaving ? 'Saving...' : '+ Note'}
+              {quickSaving ? t('common.saving') : t('trip.addNoteBtn')}
             </button>
           </form>
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-            <span>Templates:</span>
             <button type="button" className="btn btn-ghost btn-xs" style={{ padding: '2px 8px' }} disabled={quickSaving}
               onClick={() => createTemplateNote('Trip Itinerary', '# Day 1\n- [ ] Check-in & drop bags\n- [ ] Dinner\n\n# Day 2\n- [ ] Morning activity\n- [ ] Lunch')}>
-              + Itinerary
+              {t('trip.tplItinerary')}
             </button>
             <button type="button" className="btn btn-ghost btn-xs" style={{ padding: '2px 8px' }} disabled={quickSaving}
               onClick={() => createTemplateNote('Food & Coffee Spots', '- **Breakfast**: \n- **Lunch**: \n- **Dinner**: ')}>
-              + Food list
+              {t('trip.tplFood')}
             </button>
             <button type="button" className="btn btn-ghost btn-xs" style={{ padding: '2px 8px' }} disabled={quickSaving}
               onClick={() => createTemplateNote('House, Wi-Fi & Parking', '- **Door code**: \n- **Wi-Fi**: \n- **Parking**: ')}>
-              + House / Wi-Fi
+              {t('trip.tplHouse')}
             </button>
           </div>
         </div>
@@ -230,20 +231,23 @@ function GroupInfoSheet({ open, onClose, info, loading, error, notes = [], membe
     return (
       <div className="shell-inline-trip" hidden={!open}>
         <div className="shell-subnav" role="tablist" aria-label="Trip sections">
-          {SECTIONS.map(s => (
-            <button
-              key={s.key}
-              type="button"
-              role="tab"
-              aria-label={s.label}
-              aria-selected={section === s.key}
-              className={`shell-subnav-btn${section === s.key ? ' active' : ''}`}
-              onClick={() => setSection(s.key)}
-            >
-              {s.label}
-              {s.key === 'notes' && notes.length > 0 ? ` (${notes.length})` : ''}
-            </button>
-          ))}
+          {SECTION_KEYS.map(s => {
+            const label = t(s.labelKey);
+            return (
+              <button
+                key={s.key}
+                type="button"
+                role="tab"
+                aria-label={label}
+                aria-selected={section === s.key}
+                className={`shell-subnav-btn${section === s.key ? ' active' : ''}`}
+                onClick={() => setSection(s.key)}
+              >
+                {label}
+                {s.key === 'notes' && notes.length > 0 ? ` (${notes.length})` : ''}
+              </button>
+            );
+          })}
         </div>
         {innerBody}
       </div>
@@ -256,18 +260,21 @@ function GroupInfoSheet({ open, onClose, info, loading, error, notes = [], membe
       <div className="ns-sheet ns-sheet-wide" role="dialog" aria-label="Group info" hidden={!open}>
         <div className="ns-sheet-head">
           <nav className="ns-nav" aria-label="Group info sections">
-            {SECTIONS.map(s => (
-              <button
-                key={s.key}
-                ref={s.key === 'stay' ? navRef : undefined}
-                type="button"
-                className={`ns-nav-pill${section === s.key ? ' active' : ''}`}
-                aria-current={section === s.key ? 'true' : undefined}
-                onClick={() => setSection(s.key)}
-              >
-                {s.label}
-              </button>
-            ))}
+            {SECTION_KEYS.map(s => {
+              const label = t(s.labelKey);
+              return (
+                <button
+                  key={s.key}
+                  ref={s.key === 'stay' ? navRef : undefined}
+                  type="button"
+                  className={`ns-nav-pill${section === s.key ? ' active' : ''}`}
+                  aria-current={section === s.key ? 'true' : undefined}
+                  onClick={() => setSection(s.key)}
+                >
+                  {label}
+                </button>
+              );
+            })}
           </nav>
           {open && (
             <button type="button" className="modal-close" aria-label="Close group info" onClick={requestCloseSheet}>✕</button>

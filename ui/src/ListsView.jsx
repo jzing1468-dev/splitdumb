@@ -14,10 +14,12 @@
  *   - onInfoPatch(updater), onRefreshInfo(), askConfirm(...)
  */
 import { useState, useRef } from 'react';
+import { useI18n } from './i18n';
 
 const KIND_LABELS = { bring: 'Bring', buy: 'Buy', checkout: 'Checkout' };
 
 function ListsView({ info, members = [], adapter, onInfoPatch, onRefreshInfo, askConfirm, onLogExpense }) {
+  const { t } = useI18n();
   const lists = info?.lists || [];
   const [newList, setNewList] = useState(null);      // { title, kind }
   const [editingListId, setEditingListId] = useState(null);
@@ -283,7 +285,7 @@ function ListsView({ info, members = [], adapter, onInfoPatch, onRefreshInfo, as
                           style={{ width: 'auto', background: 'var(--accent-soft)', color: 'var(--accent-text)', borderRadius: '999px', whiteSpace: 'nowrap' }}
                           onClick={() => onLogExpense(it.text)}
                         >
-                          Log expense →
+                          {t('trip.logExpense')}
                         </button>
                       )}
                       <select
@@ -342,7 +344,7 @@ function ListsView({ info, members = [], adapter, onInfoPatch, onRefreshInfo, as
           </div>
         </div>
       ) : (
-        <button type="button" className="ns-add-btn" onClick={startNewList}>＋ New list</button>
+        <button type="button" className="ns-add-btn" onClick={startNewList}>{t('trip.newList')}</button>
       )}
       <p className="ns-lists-hint">{writing ? 'Saving…' : 'Checking something off never creates an expense.'}</p>
     </fieldset>

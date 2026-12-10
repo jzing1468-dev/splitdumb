@@ -17,6 +17,8 @@
  */
 import { useState, useRef } from 'react';
 import { fmtWallDateTime, fmtNoteDate } from './dateFormat';
+import { copyText } from './clipboard';
+import { useI18n } from './i18n';
 
 const BLANK_FORM = {
   title: '', address: '', listing_url: '', checkin_at: '', checkout_at: '',
@@ -58,6 +60,7 @@ const nullifyEmpties = (form) => {
 };
 
 function StayView({ info, adapter, onInfoPatch, onRefreshInfo, askConfirm }) {
+  const { t } = useI18n();
   const stay = info?.stay ?? null;
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState(null);
@@ -143,11 +146,11 @@ function StayView({ info, adapter, onInfoPatch, onRefreshInfo, askConfirm }) {
   );
 
   const copyAddress = async () => {
-    try {
-      await navigator.clipboard.writeText(stay.address || '');
+    const ok = await copyText(stay.address || '');
+    if (ok) {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1600);
-    } catch (err) {
+    } else {
       setError('Copy failed — select the text and copy manually.');
     }
   };
@@ -233,9 +236,9 @@ function StayView({ info, adapter, onInfoPatch, onRefreshInfo, askConfirm }) {
     return (
       <div className="empty-state">
         <span className="icon" style={{ color: 'var(--text-muted)' }}>🏠</span>
-        <p>No stay details yet</p>
+        <p>{t('trip.noStay')}</p>
         <p style={{ fontSize: '0.82rem' }}>Share the address, check-in time and access instructions</p>
-        <button type="button" className="btn btn-primary btn-xs" style={{ marginTop: 10 }} onClick={startEdit}>Add stay details</button>
+        <button type="button" className="btn btn-primary btn-xs" style={{ marginTop: 10 }} onClick={startEdit}>{t('trip.addStay')}</button>
       </div>
     );
   }
@@ -254,28 +257,28 @@ function StayView({ info, adapter, onInfoPatch, onRefreshInfo, askConfirm }) {
         </div>
         {stay.address && (
           <div className="ns-stay-row">
-            <span className="ns-stay-label">Address</span>
+            <span className="ns-stay-label">{t('trip.address')}</span>
             <span className="ns-stay-value">{stay.address}</span>
             <span className="ns-stay-row-actions">
-              <button type="button" className="btn btn-ghost btn-xs" onClick={copyAddress}>{copied ? '✓ Copied' : '📋 Copy address'}</button>
-              <a className="btn btn-ghost btn-xs" href={mapUrl} target="_blank" rel="noopener noreferrer">🗺 Open map</a>
+              <button type="button" className="btn btn-ghost btn-xs" onClick={copyAddress}>{copied ? t('trip.copied') : `📋 ${t('trip.copyAddress')}`}</button>
+              <a className="btn btn-ghost btn-xs" href={mapUrl} target="_blank" rel="noopener noreferrer">🗺 {t('trip.openMap')}</a>
             </span>
           </div>
         )}
         {isSafeUrl && (
           <div className="ns-stay-row">
-            <span className="ns-stay-label">Listing</span>
+            <span className="ns-stay-label">{t('trip.listing')}</span>
             <a className="ns-stay-value ns-stay-link" href={listingUrl} target="_blank" rel="noopener noreferrer">{listingUrl}</a>
           </div>
         )}
         {(stay.checkin_at || stay.checkout_at) && (
           <div className="ns-form-grid ns-stay-times">
             <div className="ns-stay-time">
-              <span className="ns-stay-label">Check-in</span>
+              <span className="ns-stay-label">{t('trip.checkIn')}</span>
               <span className="ns-stay-value">{fmtWallDateTime(stay.checkin_at) || '—'}</span>
             </div>
             <div className="ns-stay-time">
-              <span className="ns-stay-label">Check-out</span>
+              <span className="ns-stay-label">{t('trip.checkOut')}</span>
               <span className="ns-stay-value">{fmtWallDateTime(stay.checkout_at) || '—'}</span>
             </div>
           </div>

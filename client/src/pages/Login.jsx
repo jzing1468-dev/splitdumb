@@ -1,49 +1,52 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { api, AUTH_SERVICE } from '../api';
+import { useI18n } from '@splitdumb/ui';
 
 function Login() {
+  const { t } = useI18n();
   const [authUser, setAuthUser] = useState(null);
   const [checking, setChecking] = useState(true);
 
   useEffect(() => {
     api.me().then(user => {
       setAuthUser(user);
-      setChecking(false);
     }).catch(() => {
       setAuthUser(null);
-      setChecking(false);
-    });
+    }).finally(() => setChecking(false));
   }, []);
 
   if (checking) {
-    return <div className="loading"><div className="spinner" /><p>Checking auth...</p></div>;
+    return <div className="loading"><div className="spinner" /><p>{t('login.checking')}</p></div>;
   }
 
   if (authUser) {
     return (
-      <div style={{ padding: '60px 24px', textAlign: 'center' }}>
-        <p style={{ fontSize: '1.1rem', marginBottom: 20 }}>
-          ✅ Logged in as <strong>{authUser.username}</strong> ({authUser.role})
-        </p>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10, maxWidth: 320, margin: '0 auto' }}>
-          <Link to="/splitdumb/admin" className="btn btn-primary">Go to Admin Panel</Link>
-          <Link to="/splitdumb/" className="btn btn-secondary">← Back to Home</Link>
+      <div className="auth-card-wrap">
+        <div className="card auth-card">
+          <div className="auth-card-icon">✓</div>
+          <h2 className="auth-card-title">{t('login.signedInAs', { username: authUser.username })}</h2>
+          <p className="auth-card-sub">{t('login.role', { role: authUser.role })}</p>
+          <div className="auth-card-actions">
+            <Link to="/splitdumb/admin" className="btn btn-primary">{t('login.openAdmin')}</Link>
+            <Link to="/splitdumb/" className="btn btn-secondary">{t('common.backHome')}</Link>
+          </div>
         </div>
       </div>
     );
   }
 
-  // Not authenticated — show login prompt with back option
   const authUrl = `${AUTH_SERVICE}/login?from=${encodeURIComponent(window.location.origin + '/splitdumb/admin')}`;
   return (
-    <div style={{ padding: '60px 24px', textAlign: 'center' }}>
-      <p style={{ fontSize: '1rem', marginBottom: 20, color: 'var(--text-dim)' }}>
-        You need to log in to access the admin panel.
-      </p>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 10, maxWidth: 320, margin: '0 auto' }}>
-        <a href={authUrl} className="btn btn-primary">🔐 Log in</a>
-        <Link to="/splitdumb/" className="btn btn-secondary">← Back to Home</Link>
+    <div className="auth-card-wrap">
+      <div className="card auth-card">
+        <div className="auth-card-icon">🔒</div>
+        <h2 className="auth-card-title">{t('login.title')}</h2>
+        <p className="auth-card-sub">{t('login.sub')}</p>
+        <div className="auth-card-actions">
+          <a href={authUrl} className="btn btn-primary">{t('login.continue')}</a>
+          <Link to="/splitdumb/" className="btn btn-secondary">{t('common.backHome')}</Link>
+        </div>
       </div>
     </div>
   );

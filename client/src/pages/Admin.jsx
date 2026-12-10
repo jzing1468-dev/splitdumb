@@ -1,23 +1,38 @@
-import { useState, useEffect } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { api, authLogout, clearAuthState, AUTH_SERVICE } from '../api';
+import { useState, useEffect, useMemo } from 'react';
+import { Link } from 'react-router-dom';
+import { api, AUTH_SERVICE } from '../api';
+import { copyText, ConfirmDialog, useI18n } from '@splitdumb/ui';
+
+function formatShortDate(iso, lang) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleDateString(lang === 'zh' ? 'zh-CN' : undefined, { month: 'short', day: 'numeric' });
+}
 
 function Admin() {
+  const { lang, t } = useI18n();
   const [groups, setGroups] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [authUser, setAuthUser] = useState(null);
-  const navigate = useNavigate();
+  const [copiedCode, setCopiedCode] = useState(null);
+  const [busyCode, setBusyCode] = useState(null);
 
-  useEffect(() => {
-    api.me().then(user => {
-      setAuthUser(user);
-      loadGroups();
-    }).catch(() => {
-      setAuthUser(null);
-      setLoading(false);
-    });
-  }, []);
+  // Filter & search
+  const [filterTab, setFilterTab] = useState('active'); // 'active' | 'archived' | 'all'
+  const [search, setSearch] = useState('');
+
+  // Inline create group
+  const [showCreate, setShowCreate] = useState(false);
+  const [newName, setNewName] = useState('');
+  const [newRetention, setNewRetention] = useState('auto_archive');
+  const [newDefaultLang, setNewDefaultLang] = useState('zh');
+  const [creating, setCreating] = useState(false);
+
+  // Manage modal & confirm dialog
+  const [managingCode, setManagingCode] = useState(null);
+  const [confirmState, setConfirmState] = useState(null);
 
   const loadGroups = async () => {
     setLoading(true);
@@ -25,93 +40,490 @@ function Admin() {
     try {
       setGroups(await api.adminGroups());
     } catch (err) {
-      if (err.message?.includes('401') || err.message?.includes('403')) {
+      if (err.status === 401 || err.status === 403) {
         setAuthUser(null);
       } else {
-        setError(err.message);
+        setError(err.message || 'Failed to load groups');
       }
     } finally {
       setLoading(false);
     }
   };
 
-  const deleteGroup = async (code) => {
-    if (!confirm(`Delete group ${code}? This cannot be undone.`)) return;
-    try {
-      await api.deleteGroup(code);
-      setGroups(prev => prev.filter(g => g.code !== code));
-    } catch (err) { setError(err.message); }
+  useEffect(() => {
+    api.me().then(user => {
+      if (user?.role === 'admin') {
+        setAuthUser(user);
+        loadGroups();
+      } else {
+        setAuthUser(null);
+        setLoading(false);
+      }
+    }).catch(() => {
+      setAuthUser(null);
+      setLoading(false);
+    });
+  }, []);
+
+  const replaceGroup = (updated) => {
+    setGroups(prev => prev.map(g => (g.code === updated.code ? { ...g, ...updated } : g)));
   };
 
-  const handleLogout = async () => {
-    try {
-      await authLogout();
-    } catch {}
-    clearAuthState();
-    setAuthUser(null);
-    setGroups([]);
-    navigate('/splitdumb/');
+  const copyInvite = async (g) => {
+    if (!g?.invite_token) return;
+    const url = `${window.location.origin}/splitdumb/join/${g.invite_token}`;
+    const ok = await copyText(url);
+    if (ok) {
+      setCopiedCode(g.code);
+      setTimeout(() => setCopiedCode(null), 2000);
+    } else {
+      window.prompt(t('admin.copyInvite') + ':', url);
+    }
   };
+
+  const handleCreate = async (e) => {
+    e.preventDefault();
+    if (!newName.trim() || creating) return;
+    setCreating(true);
+    setError('');
+    try {
+      const created = await api.createGroup(newName.trim(), { retention_mode: newRetention, default_lang: newDefaultLang });
+      setGroups(prev => [{ ...created, member_count: 0, expense_count: 0 }, ...prev]);
+      setNewName('');
+      setNewRetention('auto_archive');
+      setNewDefaultLang('zh');
+      setShowCreate(false);
+      setFilterTab('active');
+    } catch (err) {
+      setError(err.message || 'Failed to create group');
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const runGroupAction = async (code, fn) => {
+    setBusyCode(code);
+    setError('');
+    try {
+      const updated = await fn();
+      if (updated) replaceGroup(updated);
+    } catch (err) {
+      if (err.status === 401 || err.status === 403) setAuthUser(null);
+      else setError(err.message || 'Action failed');
+    } finally {
+      setBusyCode(null);
+    }
+  };
+
+  const askConfirm = (title, message, onConfirm, confirmLabel = t('common.confirm')) => {
+    setConfirmState({ title, message, onConfirm, confirmLabel });
+  };
+
+  const counts = useMemo(() => {
+    let active = 0;
+    let archived = 0;
+    for (const g of groups) {
+      if (g.is_archived) archived++;
+      else active++;
+    }
+    return { active, archived, all: groups.length };
+  }, [groups]);
+
+  const filteredGroups = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return groups.filter(g => {
+      if (filterTab === 'active' && g.is_archived) return false;
+      if (filterTab === 'archived' && !g.is_archived) return false;
+      if (!q) return true;
+      return (g.name || '').toLowerCase().includes(q) || (g.code || '').toLowerCase().includes(q);
+    });
+  }, [groups, filterTab, search]);
+
+  const managedGroup = managingCode ? groups.find(g => g.code === managingCode) || null : null;
+
+  if (loading) return <div className="loading"><div className="spinner" /><p>{t('admin.loading')}</p></div>;
 
   if (!authUser) {
     const authUrl = `${AUTH_SERVICE}/login?from=${encodeURIComponent(window.location.origin + '/splitdumb/admin')}`;
     return (
-      <div style={{ padding: '60px 24px', textAlign: 'center' }}>
-        <p style={{ fontSize: '1rem', marginBottom: 20, color: 'var(--text-dim)' }}>
-          Admin access requires authentication.
-        </p>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10, maxWidth: 320, margin: '0 auto' }}>
-          <a href={authUrl} className="btn btn-primary">🔐 Log in</a>
-          <Link to="/splitdumb/" className="btn btn-secondary">← Back to Home</Link>
+      <div className="auth-card-wrap">
+        <div className="card auth-card">
+          <div className="auth-card-icon">🔒</div>
+          <h2 className="auth-card-title">{t('admin.accessRequired')}</h2>
+          <p className="auth-card-sub">{t('admin.accessSub')}</p>
+          <div className="auth-card-actions">
+            <a href={authUrl} className="btn btn-primary">{t('login.continue')}</a>
+            <Link to="/splitdumb/" className="btn btn-secondary">{t('common.backHome')}</Link>
+          </div>
         </div>
       </div>
     );
   }
 
-  if (loading) return <div className="loading"><div className="spinner" /><p>Loading...</p></div>;
-
   return (
-    <div className="page">
-      <div className="group-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 10 }}>
-        <div style={{ minWidth: 0, flex: 1 }}>
-          <div className="group-name">Admin Panel</div>
-          <div style={{ fontSize: '0.82rem', color: 'var(--text-dim)', marginTop: 2, wordBreak: 'break-word' }}>
-            Logged in as <strong style={{ color: 'var(--text)' }}>{authUser.username}</strong>
+    <div className="shell-page">
+      <div className="shell-topbar">
+        <div className="shell-topbar-left">
+          <h1 className="shell-title">{t('admin.title')}</h1>
+          <span className="admin-user-pill">{authUser.username}</span>
+        </div>
+        <div className="shell-topbar-right">
+          <button
+            type="button"
+            className={`btn btn-xs ${showCreate ? 'btn-secondary' : 'btn-primary'}`}
+            onClick={() => setShowCreate(v => !v)}
+          >
+            {showCreate ? t('common.cancel') : t('admin.newGroup')}
+          </button>
+        </div>
+      </div>
+
+      {error && <div className="error" style={{ marginBottom: 12 }}>{error}</div>}
+
+      {showCreate && (
+        <div className="card admin-create-card">
+          <div className="card-title">{t('home.createTitle')}</div>
+          <form onSubmit={handleCreate}>
+            <div className="form-group">
+              <input
+                className="form-input"
+                placeholder={t('home.groupNamePlaceholder')}
+                value={newName}
+                onChange={e => setNewName(e.target.value)}
+                maxLength={50}
+                autoFocus
+              />
+            </div>
+            <div className="form-group">
+              <label className="form-label" htmlFor="admin-retention-select">{t('home.retention')}</label>
+              <select
+                id="admin-retention-select"
+                className="form-input"
+                value={newRetention}
+                onChange={e => setNewRetention(e.target.value)}
+              >
+                <option value="auto_archive">{t('home.retention90')}</option>
+                <option value="evergreen">{t('home.retentionEvergreen')}</option>
+              </select>
+            </div>
+            <div className="form-group">
+              <label className="form-label" htmlFor="admin-lang-select">{t('home.defaultLang')}</label>
+              <select
+                id="admin-lang-select"
+                className="form-input"
+                value={newDefaultLang}
+                onChange={e => setNewDefaultLang(e.target.value)}
+              >
+                <option value="en">{t('home.langEn')}</option>
+                <option value="zh">{t('home.langZh')}</option>
+              </select>
+            </div>
+            <div className="admin-create-actions">
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => setShowCreate(false)}>
+                {t('common.cancel')}
+              </button>
+              <button type="submit" className="btn btn-primary btn-sm" disabled={creating || !newName.trim()}>
+                {creating ? t('home.creating') : t('home.createBtn')}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      <div className="admin-toolbar">
+        <div className="admin-tabs" role="tablist" aria-label="Filter groups">
+          {[
+            ['active', t('admin.tabActive', { count: counts.active })],
+            ['archived', t('admin.tabArchived', { count: counts.archived })],
+            ['all', t('admin.tabAll', { count: counts.all })],
+          ].map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              aria-selected={filterTab === key}
+              className={`admin-tab ${filterTab === key ? 'active' : ''}`}
+              onClick={() => setFilterTab(key)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <input
+          className="form-input admin-search"
+          type="search"
+          placeholder={t('admin.searchPlaceholder')}
+          value={search}
+          onChange={e => setSearch(e.target.value)}
+          aria-label={t('admin.searchPlaceholder')}
+        />
+      </div>
+
+      {filteredGroups.length === 0 ? (
+        <div className="card">
+          <div className="empty-state">
+            <p>{groups.length === 0 ? t('admin.noGroups') : t('admin.noMatches')}</p>
           </div>
         </div>
-        <div style={{ display: 'flex', gap: 8, flexShrink: 0, flexWrap: 'wrap' }}>
-          <Link to="/splitdumb/" className="btn btn-ghost btn-sm" style={{ whiteSpace: 'nowrap' }}>🏠 Home</Link>
-          <button className="btn btn-ghost btn-sm" onClick={handleLogout} style={{ whiteSpace: 'nowrap' }}>🚪 Logout</button>
-        </div>
-      </div>
+      ) : (
+        <div className="admin-group-list">
+          {filteredGroups.map(g => {
+            const expiryText = g.expires_at ? formatShortDate(g.expires_at, lang) : '';
+            const activityText = g.last_activity_at ? formatShortDate(g.last_activity_at, lang) : '';
+            const lifecycleLabel = g.is_archived
+              ? t('admin.archived')
+              : g.retention_mode === 'evergreen'
+                ? t('admin.evergreen')
+                : expiryText ? t('admin.autoArchiveExpires', { date: expiryText }) : t('admin.autoArchive');
 
-      {error && <div className="error">{error}</div>}
+            return (
+              <div key={g.id} className="card admin-group-card">
+                <div className="admin-group-head">
+                  <Link to={`/splitdumb/group/${g.code}`} className="admin-group-name">
+                    {g.name}
+                  </Link>
+                  <span className={`admin-badge ${g.is_archived ? 'admin-badge-warn' : ''}`}>
+                    {lifecycleLabel}
+                  </span>
+                </div>
 
-      <div className="card" style={{ padding: 0 }}>
-        {groups.length === 0 ? (
-          <div className="empty-state"><p>No groups exist yet</p></div>
-        ) : (
-          groups.map(g => (
-            <div key={g.id} style={{
-              padding: '14px 20px', borderBottom: '1px solid var(--border)',
-              display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12,
-            }}>
-              <div style={{ minWidth: 0, flex: 1 }}>
-                <div style={{ fontWeight: 600, fontSize: '0.92rem', wordBreak: 'break-word' }}>{g.name}</div>
-                <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', wordBreak: 'break-word', lineHeight: 1.5 }}>
-                  <code style={{ fontFamily: 'var(--font-mono)', color: 'var(--primary-hover)', fontSize: '0.78rem' }}>{g.code}</code>
-                  {' · '}{g.member_count || 0} members{' · '}{g.expense_count || 0} expenses
+                <div className="admin-group-meta">
+                  <code className="admin-code">{g.code}</code>
+                  <span>·</span>
+                  <span>{t('admin.membersCount', { count: g.member_count || 0 })}</span>
+                  <span>·</span>
+                  <span>{t('admin.expensesCount', { count: g.expense_count || 0 })}</span>
+                  {activityText && (
+                    <>
+                      <span>·</span>
+                      <span>{t('admin.activeDate', { date: activityText })}</span>
+                    </>
+                  )}
+                </div>
+
+                {(!g.invite_enabled || g.roster_locked || g.default_lang === 'zh') && (
+                  <div className="admin-group-flags">
+                    {g.default_lang === 'zh' && <span className="admin-badge">中文</span>}
+                    {!g.invite_enabled && <span className="admin-badge">{t('admin.invitesPaused')}</span>}
+                    {g.roster_locked && <span className="admin-badge">{t('admin.rosterLocked')}</span>}
+                  </div>
+                )}
+
+                <div className="admin-group-actions">
+                  {g.invite_enabled && g.invite_token && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-xs"
+                      onClick={() => copyInvite(g)}
+                    >
+                      {copiedCode === g.code ? t('admin.copiedInvite') : t('admin.copyInvite')}
+                    </button>
+                  )}
+                  <Link to={`/splitdumb/group/${g.code}`} className="btn btn-secondary btn-xs" style={{ textDecoration: 'none' }}>
+                    {t('common.open')}
+                  </Link>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-xs"
+                    onClick={() => setManagingCode(g.code)}
+                  >
+                    {t('admin.manage')}
+                  </button>
                 </div>
               </div>
-              <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
-                <a href={`/splitdumb/group/${g.code}`} className="btn btn-ghost btn-xs" target="_blank" rel="noopener noreferrer">🔗</a>
-                <button className="btn btn-xs" style={{ background: 'var(--red-dim)', color: 'var(--red)', width: 'auto' }}
-                  onClick={() => deleteGroup(g.code)}>🗑</button>
+            );
+          })}
+        </div>
+      )}
+
+      {managedGroup && (
+        <div className="modal-backdrop" onClick={() => setManagingCode(null)}>
+          <div className="modal" onClick={e => e.stopPropagation()} style={{ maxWidth: 440 }}>
+            <div className="modal-header">
+              <div className="modal-title" style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+                {managedGroup.name}
+              </div>
+              <button type="button" className="btn btn-ghost btn-xs" onClick={() => setManagingCode(null)}>✕</button>
+            </div>
+            <div className="admin-manage-list">
+              <div className="admin-manage-row">
+                <div className="admin-manage-info">
+                  <div className="admin-manage-label">{t('home.retention')}</div>
+                  <div className="admin-manage-sub">
+                    {managedGroup.retention_mode === 'evergreen'
+                      ? t('admin.retentionSubEvergreen')
+                      : t('admin.retentionSub90')}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-xs"
+                  disabled={busyCode === managedGroup.code}
+                  onClick={() => runGroupAction(managedGroup.code, () =>
+                    api.updateGroupSettings(managedGroup.code, {
+                      retention_mode: managedGroup.retention_mode === 'evergreen' ? 'auto_archive' : 'evergreen',
+                    })
+                  )}
+                >
+                  {managedGroup.retention_mode === 'evergreen' ? t('admin.setAutoArchive90') : t('admin.setEvergreen')}
+                </button>
+              </div>
+
+              <div className="admin-manage-row">
+                <div className="admin-manage-info">
+                  <div className="admin-manage-label">{t('admin.defaultLangLabel')}</div>
+                  <div className="admin-manage-sub">{t('admin.defaultLangSub')}</div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-xs"
+                  disabled={busyCode === managedGroup.code}
+                  onClick={() => runGroupAction(managedGroup.code, () =>
+                    api.updateGroupSettings(managedGroup.code, {
+                      default_lang: managedGroup.default_lang === 'zh' ? 'en' : 'zh',
+                    })
+                  )}
+                >
+                  {managedGroup.default_lang === 'zh' ? t('home.langZh') : t('home.langEn')}
+                </button>
+              </div>
+
+              <div className="admin-manage-row">
+                <div className="admin-manage-info">
+                  <div className="admin-manage-label">{t('admin.archiveStatus')}</div>
+                  <div className="admin-manage-sub">
+                    {managedGroup.is_archived ? t('admin.archivedMembers410') : t('admin.active')}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-xs"
+                  disabled={busyCode === managedGroup.code}
+                  onClick={() => runGroupAction(managedGroup.code, () =>
+                    managedGroup.is_archived ? api.reopenGroup(managedGroup.code) : api.archiveGroup(managedGroup.code)
+                  )}
+                >
+                  {managedGroup.is_archived ? t('admin.reopen90') : t('admin.archiveNow')}
+                </button>
+              </div>
+
+              <div className="admin-manage-row">
+                <div className="admin-manage-info">
+                  <div className="admin-manage-label">{t('admin.inviteLink')}</div>
+                  <div className="admin-manage-sub">
+                    {managedGroup.invite_enabled ? t('admin.enabledForMembers') : t('admin.paused')}
+                  </div>
+                </div>
+                <div className="admin-manage-btns">
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-xs"
+                    disabled={busyCode === managedGroup.code}
+                    onClick={() => runGroupAction(managedGroup.code, () =>
+                      api.updateGroupSettings(managedGroup.code, { invite_enabled: !managedGroup.invite_enabled })
+                    )}
+                  >
+                    {managedGroup.invite_enabled ? t('admin.pauseInvites') : t('admin.resumeInvites')}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-xs"
+                    disabled={busyCode === managedGroup.code}
+                    onClick={() => runGroupAction(managedGroup.code, () => api.rotateInvite(managedGroup.code))}
+                  >
+                    {t('admin.rotateLink')}
+                  </button>
+                </div>
+              </div>
+
+              <div className="admin-manage-row">
+                <div className="admin-manage-info">
+                  <div className="admin-manage-label">{t('admin.memberRoster')}</div>
+                  <div className="admin-manage-sub">
+                    {managedGroup.roster_locked ? t('admin.rosterLockedDesc') : t('admin.rosterOpenDesc')}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-xs"
+                  disabled={busyCode === managedGroup.code}
+                  onClick={() => runGroupAction(managedGroup.code, () =>
+                    api.updateGroupSettings(managedGroup.code, { roster_locked: !managedGroup.roster_locked })
+                  )}
+                >
+                  {managedGroup.roster_locked ? t('admin.unlockRoster') : t('admin.lockRoster')}
+                </button>
+              </div>
+
+              <div className="admin-manage-row admin-manage-divider">
+                <div className="admin-manage-info">
+                  <div className="admin-manage-label">{t('admin.resetAccess')}</div>
+                  <div className="admin-manage-sub">{t('admin.resetAccessSub')}</div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-xs admin-btn-danger-pill"
+                  disabled={busyCode === managedGroup.code}
+                  onClick={() => askConfirm(
+                    t('admin.revokeConfirmTitle'),
+                    t('admin.revokeConfirmMsg', { name: managedGroup.name }),
+                    () => runGroupAction(managedGroup.code, () => api.revokeGroupAccess(managedGroup.code)),
+                    t('admin.revokeConfirmBtn')
+                  )}
+                >
+                  {t('admin.revokeAll')}
+                </button>
+              </div>
+
+              <div className="admin-manage-row">
+                <div className="admin-manage-info">
+                  <div className="admin-manage-label">{t('admin.deleteGroup')}</div>
+                  <div className="admin-manage-sub">{t('admin.deleteGroupSub')}</div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-xs admin-btn-danger-pill"
+                  disabled={busyCode === managedGroup.code}
+                  onClick={() => askConfirm(
+                    t('admin.deleteGroup'),
+                    t('admin.deleteConfirmMsg', { name: managedGroup.name, code: managedGroup.code }),
+                    async () => {
+                      setBusyCode(managedGroup.code);
+                      try {
+                        await api.deleteGroup(managedGroup.code);
+                        setGroups(prev => prev.filter(g => g.code !== managedGroup.code));
+                        setManagingCode(null);
+                      } catch (err) {
+                        setError(err.message || 'Failed to delete group');
+                      } finally {
+                        setBusyCode(null);
+                      }
+                    },
+                    t('admin.deleteGroup')
+                  )}
+                >
+                  {t('common.delete')}
+                </button>
               </div>
             </div>
-          ))
-        )}
-      </div>
+          </div>
+        </div>
+      )}
+
+      {confirmState && (
+        <ConfirmDialog
+          title={confirmState.title}
+          message={confirmState.message}
+          confirmLabel={confirmState.confirmLabel}
+          destructive
+          onConfirm={() => {
+            const fn = confirmState.onConfirm;
+            setConfirmState(null);
+            fn();
+          }}
+          onClose={() => setConfirmState(null)}
+        />
+      )}
     </div>
   );
 }

@@ -1,10 +1,13 @@
 import { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { api, removeRecentGroup, AUTH_SERVICE } from '../api';
+import { useI18n } from '@splitdumb/ui';
 
 function Home() {
+  const { t } = useI18n();
   const [groupName, setGroupName] = useState('');
-  const [joinCode, setJoinCode] = useState('');
+  const [retentionMode, setRetentionMode] = useState('auto_archive');
+  const [defaultLang, setDefaultLang] = useState('zh');
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState('');
   const [recent, setRecent] = useState([]);
@@ -15,12 +18,14 @@ function Home() {
   useEffect(() => {
     const saved = JSON.parse(localStorage.getItem('splitdumb_groups') || '[]').slice(0, 6);
     if (saved.length === 0) { setRecent([]); return; }
-    // Validate each recent group still exists on the server
+    // Validate each recent group still exists and is accessible on the server
     Promise.all(saved.map(g =>
       api.getGroup(g.code)
         .then(data => ({ code: g.code, name: data.name, valid: true }))
-        .catch(() => {
-          removeRecentGroup(g.code);
+        .catch((err) => {
+          if (err.status === 401 || err.status === 404) {
+            removeRecentGroup(g.code);
+          }
           return { code: g.code, valid: false };
         })
     )).then(results => {
@@ -42,17 +47,10 @@ function Home() {
     setCreating(true);
     setError('');
     try {
-      const group = await api.createGroup(groupName.trim());
+      const group = await api.createGroup(groupName.trim(), { retention_mode: retentionMode, default_lang: defaultLang });
       navigate(`/splitdumb/group/${group.code}`);
     } catch (err) { setError(err.message); }
     finally { setCreating(false); }
-  };
-
-  const joinGroup = (e) => {
-    e.preventDefault();
-    const clean = joinCode.trim().toUpperCase();
-    if (!clean || clean.length < 4) return;
-    navigate(`/splitdumb/group/${clean}`);
   };
 
   return (
@@ -60,42 +58,58 @@ function Home() {
       <div className="hero">
         <span className="hero-icon">💸</span>
         <h1 className="hero-title">SplitDumb</h1>
-        <p className="hero-sub">Split expenses, not friendships</p>
+        <p className="hero-sub">{t('home.subtitle')}</p>
       </div>
 
       {isAdmin && (
         <div className="card">
-          <div className="card-title">Create a group</div>
+          <div className="card-title">{t('home.createTitle')}</div>
           <form onSubmit={createGroup}>
             <div className="form-group">
-              <input className="form-input" placeholder="e.g. Miami trip, dinner club"
+              <input className="form-input" placeholder={t('home.groupNamePlaceholder')}
                 value={groupName} onChange={e => setGroupName(e.target.value)} maxLength={50} autoFocus />
+            </div>
+            <div className="form-group">
+              <label className="form-label" htmlFor="home-retention-select">{t('home.retention')}</label>
+              <select
+                id="home-retention-select"
+                className="form-input"
+                value={retentionMode}
+                onChange={e => setRetentionMode(e.target.value)}
+              >
+                <option value="auto_archive">{t('home.retention90')}</option>
+                <option value="evergreen">{t('home.retentionEvergreen')}</option>
+              </select>
+            </div>
+            <div className="form-group">
+              <label className="form-label" htmlFor="home-lang-select">{t('home.defaultLang')}</label>
+              <select
+                id="home-lang-select"
+                className="form-input"
+                value={defaultLang}
+                onChange={e => setDefaultLang(e.target.value)}
+              >
+                <option value="en">{t('home.langEn')}</option>
+                <option value="zh">{t('home.langZh')}</option>
+              </select>
             </div>
             {error && <div className="error" style={{ margin: '0 0 12px' }}>{error}</div>}
             <button className="btn btn-primary" type="submit" disabled={creating || !groupName.trim()}>
-              {creating ? 'Creating...' : 'Create group'}
+              {creating ? t('home.creating') : t('home.createBtn')}
             </button>
           </form>
         </div>
       )}
 
-      <div className="card">
-        <div className="card-title">Join a group</div>
-        <form onSubmit={joinGroup}>
-          <div className="form-group">
-            <input className="form-input" placeholder="Enter 6-letter code"
-              value={joinCode} onChange={e => setJoinCode(e.target.value.toUpperCase())} maxLength={6}
-              style={{ fontFamily: 'var(--font-mono)', letterSpacing: '0.1em', textTransform: 'uppercase' }} />
-          </div>
-          <button className="btn btn-secondary" type="submit" disabled={!joinCode.trim()}>
-            Join group
-          </button>
-        </form>
-      </div>
+      {!isAdmin && recent.length === 0 && (
+        <div className="card" style={{ textAlign: 'center', color: 'var(--text-dim)', fontSize: '0.9rem', lineHeight: 1.5 }}>
+          {t('home.invitePrompt')}
+        </div>
+      )}
 
       {recent.length > 0 && (
         <>
-          <div className="section-label" style={{ marginTop: 8 }}>Recent groups</div>
+          <div className="section-label" style={{ marginTop: 8 }}>{t('home.recentGroups')}</div>
           <div className="recent-groups">
             {recent.map(g => (
               <Link key={g.code} to={`/splitdumb/group/${g.code}`} className="recent-group-chip">
@@ -110,7 +124,7 @@ function Home() {
         <div style={{ textAlign: 'center', padding: '28px 24px' }}>
           <a href={`${AUTH_SERVICE}/login?from=${encodeURIComponent(window.location.origin + '/splitdumb/')}`}
             style={{ color: 'var(--text-dim)', fontSize: '0.78rem', textDecoration: 'none' }}>
-            🔐 Admin login
+            {t('home.adminLogin')}
           </a>
         </div>
       )}

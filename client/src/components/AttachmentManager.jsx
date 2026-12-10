@@ -1,8 +1,10 @@
 import { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { api, API_BASE } from '../api';
+import { useI18n } from '@splitdumb/ui';
 
 function AttachmentManager({ code, expenseId, readOnly = false }) {
+  const { t } = useI18n();
   const [attachments, setAttachments] = useState([]);
   const [uploading, setUploading] = useState(false);
   const [previewAtt, setPreviewAtt] = useState(null);
@@ -43,7 +45,7 @@ function AttachmentManager({ code, expenseId, readOnly = false }) {
   const handleDelete = async (e, id) => {
     e.stopPropagation();
     try {
-      await api.deleteAttachment(id, code);
+      await api.deleteAttachment(code, id);
       setAttachments(prev => prev.filter(a => a.id !== id));
       setPreviewAtt(prev => (prev && prev.id === id ? null : prev));
     } catch (err) {
@@ -51,7 +53,7 @@ function AttachmentManager({ code, expenseId, readOnly = false }) {
     }
   };
 
-  const fileUrlFor = (att) => `${API_BASE}/attachments/${att.id}/file`;
+  const fileUrlFor = (att) => `${API_BASE}/groups/${code}/attachments/${att.id}/file`;
 
   return (
     <div onClick={(e) => e.stopPropagation()}>
@@ -136,7 +138,7 @@ function AttachmentManager({ code, expenseId, readOnly = false }) {
       )}
       {!readOnly && (
         <label style={{ cursor: 'pointer', display: 'inline-block' }}>
-          <span className="btn btn-ghost btn-xs">{uploading ? 'Uploading...' : '+ Attach receipt'}</span>
+          <span className="btn btn-ghost btn-xs">{uploading ? t('att.uploading') : t('att.upload')}</span>
           <input type="file" accept="image/*,.pdf" onChange={handleUpload} style={{ display: 'none' }} disabled={uploading} />
         </label>
       )}
@@ -175,7 +177,7 @@ function AttachmentManager({ code, expenseId, readOnly = false }) {
                   className="btn btn-secondary btn-xs"
                   style={{ width: 'auto', textDecoration: 'none' }}
                 >
-                  Open original ↗
+                  {t('att.openFull')} ↗
                 </a>
                 <button
                   type="button"
@@ -183,7 +185,7 @@ function AttachmentManager({ code, expenseId, readOnly = false }) {
                   style={{ width: 'auto' }}
                   onClick={() => setPreviewAtt(null)}
                 >
-                  ✕ Close
+                  ✕ {t('common.close')}
                 </button>
               </div>
             </div>

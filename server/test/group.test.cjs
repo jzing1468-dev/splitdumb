@@ -104,13 +104,9 @@ test('rename: boundary length 50 applies; unknown group -> 404', async () => {
   assert.equal((await req('PATCH', '/api/v1/groups/NOPE00', { body: { name: 'x' } })).status, 404);
 });
 
-test('passcode-only update still works alongside the stricter validation', async () => {
+test('passcode is ignored/rejected and never returned', async () => {
   const r = await req('PATCH', `/api/v1/groups/${groupCode}`, { body: { passcode: '1234' } });
-  assert.equal(r.status, 200);
-  // passcode is never echoed back into the GET group response shape check:
-  // the group payload includes passcode (existing behavior), only admin_token is stripped.
-  assert.equal(r.json.passcode, '1234');
-  const clear = await req('PATCH', `/api/v1/groups/${groupCode}`, { body: { passcode: '' } });
-  assert.equal(clear.status, 200);
-  assert.equal(clear.json.passcode, null);
+  assert.equal(r.status, 400);
+  const grp = await req('GET', `/api/v1/groups/${groupCode}`);
+  assert.equal('passcode' in grp.json, false);
 });

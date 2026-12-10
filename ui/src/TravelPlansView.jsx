@@ -14,6 +14,7 @@
  */
 import { useState, useRef } from 'react';
 import { fmtWallDateTime, fmtNoteDate } from './dateFormat';
+import { useI18n } from './i18n';
 
 const STATUS_LABELS = { planned: 'Planned', on_the_way: 'On the way', arrived: 'Arrived' };
 
@@ -129,6 +130,7 @@ function PlanForm({ form, setForm, members, saving, error, conflict, onSave, onL
 }
 
 function TravelPlansView({ info, members = [], adapter, onInfoPatch, onRefreshInfo, askConfirm }) {
+  const { t } = useI18n();
   const plans = info?.travel_plans || [];
   const [editingId, setEditingId] = useState(null); // member id being edited
   const [form, setForm] = useState(null);
@@ -257,7 +259,7 @@ function TravelPlansView({ info, members = [], adapter, onInfoPatch, onRefreshIn
       {sorted.length === 0 ? (
         <div className="empty-state">
           <span className="icon" style={{ color: 'var(--text-muted)' }}>🛬</span>
-          <p>No travel plans shared yet</p>
+          <p>{t('trip.noArrivals')}</p>
           <p style={{ fontSize: '0.82rem' }}>Add arrival and departure times so the group can coordinate pickups</p>
         </div>
       ) : (

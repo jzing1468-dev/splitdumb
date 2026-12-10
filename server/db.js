@@ -1,4 +1,5 @@
 const initSqlJs = require('sql.js');
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 
@@ -14,6 +15,14 @@ const SCHEMA = `
     code TEXT UNIQUE NOT NULL,
     admin_token TEXT,
     passcode TEXT,
+    invite_token TEXT,
+    invite_enabled INTEGER NOT NULL DEFAULT 1,
+    access_version INTEGER NOT NULL DEFAULT 1,
+    roster_locked INTEGER NOT NULL DEFAULT 0,
+    retention_mode TEXT NOT NULL DEFAULT 'auto_archive',
+    default_lang TEXT NOT NULL DEFAULT 'en',
+    last_activity_at TEXT,
+    archived_at TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
 
@@ -396,6 +405,49 @@ async function init() {
     CREATE INDEX IF NOT EXISTS idx_list_items_list ON list_items(list_id);
     CREATE INDEX IF NOT EXISTS idx_list_items_assignee ON list_items(assignee_id);
   `);
+
+  // Migration: Group access & auto-archive columns
+  const groupCols = [
+    ['invite_token', 'TEXT'],
+    ['invite_enabled', 'INTEGER NOT NULL DEFAULT 1'],
+    ['access_version', 'INTEGER NOT NULL DEFAULT 1'],
+    ['roster_locked', 'INTEGER NOT NULL DEFAULT 0'],
+    ['retention_mode', "TEXT NOT NULL DEFAULT 'auto_archive'"],
+    ['default_lang', "TEXT NOT NULL DEFAULT 'en'"],
+    ['last_activity_at', 'TEXT'],
+    ['archived_at', 'TEXT'],
+  ];
+  for (const [col, def] of groupCols) {
+    try {
+      db.run(`ALTER TABLE groups ADD COLUMN ${col} ${def}`);
+      markDirty();
+    } catch (e) { /* Column already exists */ }
+  }
+
+  // Backfill invite_token, last_activity_at, retention_mode, and default_lang on existing rows
+  {
+    const nowIso = new Date().toISOString();
+    const stmt = db.prepare('SELECT id, invite_token, last_activity_at, retention_mode, default_lang FROM groups WHERE invite_token IS NULL OR last_activity_at IS NULL OR retention_mode IS NULL OR default_lang IS NULL');
+    const toBackfill = [];
+    while (stmt.step()) toBackfill.push(stmt.getAsObject());
+    stmt.free();
+    for (const row of toBackfill) {
+      const nextToken = row.invite_token || crypto.randomBytes(16).toString('base64url');
+      const nextActivity = row.last_activity_at || nowIso;
+      const nextRetention = row.retention_mode || 'auto_archive';
+      const nextLang = row.default_lang || 'en';
+      const u = db.prepare('UPDATE groups SET invite_token = ?, last_activity_at = ?, retention_mode = ?, default_lang = ? WHERE id = ?');
+      u.bind([nextToken, nextActivity, nextRetention, nextLang, row.id]);
+      u.step();
+      u.free();
+      markDirty();
+    }
+    db.run('CREATE UNIQUE INDEX IF NOT EXISTS idx_groups_invite_token ON groups(invite_token)');
+  }
+
+  if (dirty) {
+    saveDb();
+  }
 
   ready = true;
   console.log('Database ready');

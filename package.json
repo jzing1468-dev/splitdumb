@@ -5,7 +5,10 @@
   "main": "index.js",
   "scripts": {
     "test": "node --test \"server/test/*.test.cjs\" \"core/test/*.test.cjs\"",
-    "test:ui": "node ui/test/run-browser-regressions.mjs"
+    "test:ui": "node ui/test/run-browser-regressions.mjs",
+    "build:dev": "npm --prefix client run build:dev",
+    "build:prod": "npm --prefix client run build",
+    "migrate:dry-run": "node scripts/dry-run-migration.cjs"
   },
   "keywords": [],
   "author": "",

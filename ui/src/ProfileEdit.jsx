@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useI18n } from './i18n';
 
 /**
  * Shared ProfileEdit — modal for editing member profile.
@@ -10,6 +11,7 @@ import { useState } from 'react';
  *   - onSaved: () => void
  */
 function ProfileEdit({ member, adapter, onClose, onSaved }) {
+  const { t } = useI18n();
   const [name, setName] = useState(member.name || '');
   const [venmoLink, setVenmoLink] = useState(member.venmo_link || '');
   const [zelleHandle, setZelleHandle] = useState(member.zelle_handle || '');
@@ -59,7 +61,7 @@ function ProfileEdit({ member, adapter, onClose, onSaved }) {
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal" onClick={e => e.stopPropagation()}>
         <div className="modal-header">
-          <h2 className="modal-title">Edit Profile</h2>
+          <h2 className="modal-title">{t('profile.title')}</h2>
           <button className="modal-close" onClick={onClose}>✕</button>
         </div>
 
@@ -67,15 +69,15 @@ function ProfileEdit({ member, adapter, onClose, onSaved }) {
 
         <form onSubmit={handleSubmit}>
           <div className="form-group">
-            <label className="form-label">Display Name</label>
-            <input className="form-input" placeholder="Your name"
+            <label className="form-label">{t('profile.displayName')}</label>
+            <input className="form-input" placeholder={t('profile.yourName')}
               value={name} onChange={e => setName(e.target.value)} maxLength={30} autoFocus />
           </div>
 
           <div className="form-group">
             <label className="form-label">
               Venmo
-              <span style={{ color: 'var(--text-muted)', fontWeight: 400, marginLeft: 4 }}>(optional)</span>
+              <span style={{ color: 'var(--text-muted)', fontWeight: 400, marginLeft: 4 }}>{t('profile.optional')}</span>
             </label>
             <input className="form-input" placeholder="venmo.com/username or @username"
               value={venmoLink} onChange={e => setVenmoLink(e.target.value)} />
@@ -89,14 +91,14 @@ function ProfileEdit({ member, adapter, onClose, onSaved }) {
           <div className="form-group">
             <label className="form-label">
               Zelle
-              <span style={{ color: 'var(--text-muted)', fontWeight: 400, marginLeft: 4 }}>(optional)</span>
+              <span style={{ color: 'var(--text-muted)', fontWeight: 400, marginLeft: 4 }}>{t('profile.optional')}</span>
             </label>
             <input className="form-input" placeholder="phone or email for Zelle"
               value={zelleHandle} onChange={e => setZelleHandle(e.target.value)} />
           </div>
 
           <button className="btn btn-primary" type="submit" disabled={saving}>
-            {saving ? 'Saving...' : 'Save Profile'}
+            {saving ? t('common.saving') : t('profile.save')}
           </button>
         </form>
       </div>

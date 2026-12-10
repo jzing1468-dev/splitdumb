@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useI18n } from './i18n';
 
 /**
  * Shared IdentityPicker — pure React, receives data and callbacks as props.
@@ -9,8 +10,10 @@ import { useState } from 'react';
  *   - onReady: (member) => void — called with { id, name, color }
  *   - onAddMember: (name) => Promise<{ id, name, color }> — called when user joins as new member
  *   - onBack: () => void (optional) — called when user clicks "Back" button
+ *   - allowJoin: bool (optional, default true) — hide "Or join as new" when roster is locked
  */
-function IdentityPicker({ members, title, onReady, onAddMember, onBack }) {
+function IdentityPicker({ members, title, onReady, onAddMember, onBack, allowJoin = true }) {
+  const { t } = useI18n();
   const [newName, setNewName] = useState('');
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState('');
@@ -40,12 +43,12 @@ function IdentityPicker({ members, title, onReady, onAddMember, onBack }) {
         <div style={{ textAlign: 'center', marginBottom: 24 }}>
           <span style={{ fontSize: '2.5rem', display: 'block', marginBottom: 8 }}>💸</span>
           <h1 className="modal-title" style={{ fontSize: '1.4rem', marginBottom: 2 }}>{title}</h1>
-          <p style={{ color: 'var(--text-dim)', fontSize: '0.88rem' }}>Who are you?</p>
+          <p style={{ color: 'var(--text-dim)', fontSize: '0.88rem' }}>{t('identity.whoAreYou')}</p>
         </div>
 
         {members?.length > 0 && (
           <div className="card" style={{ margin: '0 0 10px' }}>
-            <div className="card-title">Select member</div>
+            <div className="card-title">{t('identity.selectMember')}</div>
             {members.map(m => (
               <button key={m.id} type="button" onClick={() => selectMember(m)}
                 aria-label={`Continue as ${m.name}`}
@@ -65,24 +68,30 @@ function IdentityPicker({ members, title, onReady, onAddMember, onBack }) {
           </div>
         )}
 
-        <div className="card" style={{ margin: '0 0 14px' }}>
-          <div className="card-title">Or join as new</div>
-          <form onSubmit={addAndSelect}>
-            <div className="form-group">
-              <input className="form-input" placeholder="Your name" value={newName}
-                onChange={e => setNewName(e.target.value)} maxLength={30}
-                autoFocus={members?.length === 0} />
-            </div>
-            {error && <div className="error" style={{ margin: '0 0 10px' }}>{error}</div>}
-            <button className="btn btn-primary" type="submit" disabled={adding || !newName.trim()}>
-              {adding ? 'Joining...' : `Join as ${newName.trim() || '...'}`}
-            </button>
-          </form>
-        </div>
+        {allowJoin ? (
+          <div className="card" style={{ margin: '0 0 14px' }}>
+            <div className="card-title">{t('identity.orJoinNew')}</div>
+            <form onSubmit={addAndSelect}>
+              <div className="form-group">
+                <input className="form-input" placeholder={t('identity.yourName')} value={newName}
+                  onChange={e => setNewName(e.target.value)} maxLength={30}
+                  autoFocus={members?.length === 0} />
+              </div>
+              {error && <div className="error" style={{ margin: '0 0 10px' }}>{error}</div>}
+              <button className="btn btn-primary" type="submit" disabled={adding || !newName.trim()}>
+                {adding ? t('identity.joining') : t('identity.joinAs', { name: newName.trim() || '...' })}
+              </button>
+            </form>
+          </div>
+        ) : (
+          <div className="card" style={{ margin: '0 0 14px', textAlign: 'center', color: 'var(--text-dim)', fontSize: '0.86rem' }}>
+            {t('identity.lockedHint')}
+          </div>
+        )}
 
         {onBack && (
           <button className="btn btn-ghost" onClick={onBack} style={{ width: '100%', marginTop: 4 }}>
-            ← Back to Home
+            ← {t('common.backHome')}
           </button>
         )}
       </div>

@@ -1,7 +1,12 @@
 const express = require('express');
 const cors = require('cors');
 const { v4: uuidv4 } = require('uuid');
-const { COOKIE_NAME, AUTH_SERVICE, requireAdmin, requireAuth, parseCookies, verifySession } = require('./auth');
+const {
+  COOKIE_NAME, ACCESS_COOKIE_NAME, AUTH_SERVICE,
+  requireAdmin, requireAuth, parseCookies, verifySession,
+  getAdminSession, mergeGroupAccessMap, signGroupAccessCookie,
+  verifyGroupAccessCookie, buildAccessCookieHeader,
+} = require('./auth');
 const { init: initDb, prepare, exec: execDb, saveDb, markDirty } = require('./db');
 const { calculateSplits, buildNightsData, applySubgroupHeads, CATEGORIES } = require('./splitCalc');
 const { calculateSimplifiedDebts, nameToColor, nextColorForGroup, validateNote, validateNotePatch,
@@ -132,27 +137,99 @@ function createRateLimiter({ windowMs, max }) {
 
 const missingGroupLimiter = createRateLimiter({ windowMs: 5 * 60 * 1000, max: 30 });
 const uploadLimiter = createRateLimiter({ windowMs: 10 * 60 * 1000, max: 30 });
+const inviteLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: Math.max(1, Number(process.env.INVITE_RATE_LIMIT) || 20),
+});
+
+const ARCHIVE_INACTIVITY_DAYS = Math.max(1, Number(process.env.GROUP_ARCHIVE_DAYS) || 90);
+const LIFECYCLE_AUDIT_ACTIONS = new Set(['archive', 'reopen', 'settings', 'invite_rotate', 'access_revoke']);
+
+function normalizeDbTime(value) {
+  if (typeof value !== 'string') return value ?? null;
+  const m = value.match(/^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})$/);
+  if (m) return `${m[1]}T${m[2]}.000Z`;
+  return value;
+}
+
+function isGroupArchived(group, nowMs = Date.now()) {
+  if (!group) return false;
+  if (group.archived_at) return true;
+  if ((group.retention_mode || 'auto_archive') === 'auto_archive') {
+    const baseMs = Date.parse(normalizeDbTime(group.last_activity_at || group.created_at));
+    if (Number.isFinite(baseMs) && nowMs > baseMs + ARCHIVE_INACTIVITY_DAYS * 86400_000) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function computeExpiresAt(group) {
+  if (!group || group.archived_at) return null;
+  if ((group.retention_mode || 'auto_archive') !== 'auto_archive') return null;
+  const baseMs = Date.parse(normalizeDbTime(group.last_activity_at || group.created_at));
+  if (!Number.isFinite(baseMs)) return null;
+  return new Date(baseMs + ARCHIVE_INACTIVITY_DAYS * 86400_000).toISOString();
+}
 
 async function isAdminRequest(req) {
-  const cookies = parseCookies(req.headers.cookie);
-  const token = cookies[COOKIE_NAME];
-  if (!token) return false;
-  const user = await verifySession(token);
-  return Boolean(user && user.role === 'admin');
+  return Boolean(await getAdminSession(req));
 }
 
 async function requireActorOrAdmin(req, group) {
-  if (await isAdminRequest(req)) return { ok: true, isAdmin: true };
+  if (req.isAdmin || await getAdminSession(req)) return { ok: true, isAdmin: true };
   const { error } = requireActorMember(req, group);
   if (error) return { ok: false, isAdmin: false, error: 'Group member or admin access required' };
   return { ok: true, isAdmin: false };
 }
 
-function sanitizeGroup(group, { includePasscode = false } = {}) {
+function sanitizeGroup(group, { isAdmin = false } = {}) {
   const { admin_token, passcode, ...rest } = group;
-  const result = { ...rest, has_passcode: Boolean(passcode) };
-  if (includePasscode) result.passcode = passcode ?? null;
-  return result;
+  const inviteEnabled = Boolean(group.invite_enabled);
+  return {
+    ...rest,
+    invite_token: (isAdmin || inviteEnabled) ? (group.invite_token ?? null) : null,
+    invite_enabled: inviteEnabled,
+    roster_locked: Boolean(group.roster_locked),
+    retention_mode: group.retention_mode || 'auto_archive',
+    default_lang: group.default_lang || 'en',
+    last_activity_at: normalizeDbTime(group.last_activity_at || group.created_at),
+    archived_at: normalizeDbTime(group.archived_at ?? null),
+    is_archived: isGroupArchived(group),
+    expires_at: computeExpiresAt(group),
+  };
+}
+
+async function requireGroupAccess(req, res, next) {
+  const admin = await getAdminSession(req);
+  if (admin) {
+    const group = getGroupByCode(req.params.code);
+    if (!group) return res.status(404).json({ error: 'Group not found' });
+    req.user = admin;
+    req.isAdmin = true;
+    req.group = group;
+    req.groupArchived = isGroupArchived(group);
+    return next();
+  }
+
+  const clientIp = getClientIp(req);
+  if (missingGroupLimiter.isLimited(clientIp)) {
+    return res.status(429).json({ error: 'Too many invalid group lookups. Please try again later.' });
+  }
+  const cookies = parseCookies(req.headers.cookie);
+  const accessMap = await verifyGroupAccessCookie(cookies[ACCESS_COOKIE_NAME]);
+  const group = getGroupByCode(req.params.code);
+  if (!accessMap || !group || accessMap[group.id] !== (group.access_version || 1)) {
+    missingGroupLimiter.hit(clientIp);
+    return res.status(401).json({ error: 'Group access required', code: 'GROUP_ACCESS_REQUIRED' });
+  }
+  if (isGroupArchived(group)) {
+    return res.status(410).json({ error: 'This group has been archived', code: 'GROUP_ARCHIVED' });
+  }
+  req.isAdmin = false;
+  req.group = group;
+  req.groupArchived = false;
+  return next();
 }
 
 function isInsideUploadDir(filePath) {
@@ -235,6 +312,19 @@ function auditLog(req, action, entityType, entityId = null, changes = null) {
   } catch (e) {
     console.error('audit_log insert failed:', e.message);
   }
+  if (entry.group_id && !LIFECYCLE_AUDIT_ACTIONS.has(action) && !(action === 'delete' && entityType === 'group')) {
+    try {
+      const grp = (req.group && req.group.id === entry.group_id)
+        ? req.group
+        : getOnce('SELECT * FROM groups WHERE id = ?', entry.group_id);
+      if (grp && !isGroupArchived(grp)) {
+        runOnce('UPDATE groups SET last_activity_at = ? WHERE id = ?', new Date().toISOString(), grp.id);
+        saveDb();
+      }
+    } catch (e) {
+      console.error('touchGroupActivity failed:', e.message);
+    }
+  }
 }
 
 const app = express();
@@ -306,17 +396,19 @@ app.get('/api/v1/auth/me', requireAuth, (req, res) => {
   res.json({ username: req.user.username, role: req.user.role });
 });
 
-// Logout: clear the session cookie (same-origin, reliable in all browsers)
+// Logout: clear both domain-scoped and host-only session cookies
 app.post('/api/v1/auth/logout', (req, res) => {
+  const isSecure = Boolean(
+    req.secure ||
+    req.headers['x-forwarded-proto'] === 'https' ||
+    process.env.NODE_ENV === 'production'
+  );
+  const securePart = isSecure ? '; Secure' : '';
+  const domain = process.env.COOKIE_DOMAIN || '.johnzhong.win';
   res.setHeader('Set-Cookie', [
-    `johnzhong_session=`,
-    `Domain=${process.env.COOKIE_DOMAIN || '.johnzhong.win'}`,
-    `Path=/`,
-    `HttpOnly`,
-    `Secure`,
-    `SameSite=Lax`,
-    `Max-Age=0`,
-  ].join('; '));
+    `johnzhong_session=; Domain=${domain}; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${securePart}`,
+    `johnzhong_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${securePart}`,
+  ]);
   res.json({ ok: true });
 });
 
@@ -324,13 +416,56 @@ app.post('/api/v1/auth/logout', (req, res) => {
 app.get('/api/v1/admin/groups', requireAdmin, (req, res) => {
   try {
     const groups = allOnce('SELECT g.*, (SELECT COUNT(*) FROM members WHERE group_id = g.id) as member_count, (SELECT COUNT(*) FROM expenses WHERE group_id = g.id) as expense_count FROM groups g ORDER BY g.created_at DESC')
-      .map(g => sanitizeGroup(g));
+      .map(g => sanitizeGroup(g, { isAdmin: true }));
     res.json(groups);
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Failed to list groups' });
   }
 });
+
+// ==================== INVITE ROUTES (PUBLIC, RATE-LIMITED) ====================
+
+app.get('/api/v1/invite/:token/status', (req, res) => {
+  const clientIp = getClientIp(req);
+  if (inviteLimiter.isLimited(clientIp)) {
+    return res.status(429).json({ error: 'Too many attempts. Please try again shortly.' });
+  }
+  inviteLimiter.hit(clientIp);
+  const group = getOnce('SELECT * FROM groups WHERE invite_token = ?', req.params.token);
+  if (!group || !group.invite_enabled) {
+    return res.status(404).json({ valid: false, reason: 'invalid' });
+  }
+  if (isGroupArchived(group)) {
+    return res.status(410).json({ valid: false, reason: 'archived' });
+  }
+  res.json({ valid: true });
+});
+
+app.post('/api/v1/invite/:token/redeem', async (req, res) => {
+  const clientIp = getClientIp(req);
+  if (inviteLimiter.isLimited(clientIp)) {
+    return res.status(429).json({ error: 'Too many attempts. Please try again shortly.' });
+  }
+  inviteLimiter.hit(clientIp);
+  const group = getOnce('SELECT * FROM groups WHERE invite_token = ?', req.params.token);
+  if (!group || !group.invite_enabled) {
+    return res.status(404).json({ valid: false, reason: 'invalid' });
+  }
+  if (isGroupArchived(group)) {
+    return res.status(410).json({ valid: false, reason: 'archived' });
+  }
+
+  const cookies = parseCookies(req.headers.cookie);
+  const existingMap = await verifyGroupAccessCookie(cookies[ACCESS_COOKIE_NAME]);
+  const nextMap = mergeGroupAccessMap(existingMap, group.id, group.access_version || 1);
+  const jwt = await signGroupAccessCookie(nextMap);
+  res.setHeader('Set-Cookie', buildAccessCookieHeader(req, jwt));
+  res.json({ code: group.code, name: group.name });
+});
+
+// Gate every /api/v1/groups/:code and /api/v1/groups/:code/* route
+app.use('/api/v1/groups/:code', requireGroupAccess);
 
 // ==================== AUDIT ROUTES ====================
 
@@ -358,20 +493,33 @@ app.get('/api/v1/groups/:code/audit', (req, res) => {
 // ==================== GROUP ROUTES ====================
 
 app.post('/api/v1/groups', requireAdmin, (req, res) => {
-  const { name, passcode } = req.body;
-  if (!name || name.trim().length === 0 || name.length > 50) {
+  const { name, retention_mode: retentionMode, default_lang: defaultLang } = req.body;
+  if (!name || typeof name !== 'string' || name.trim().length === 0 || name.trim().length > 50) {
     return res.status(400).json({ error: 'Group name must be 1-50 characters' });
+  }
+  const resolvedRetention = retentionMode === undefined ? 'auto_archive' : retentionMode;
+  if (!['auto_archive', 'evergreen'].includes(resolvedRetention)) {
+    return res.status(400).json({ error: 'retention_mode must be auto_archive or evergreen' });
+  }
+  const resolvedLang = defaultLang === undefined ? 'en' : defaultLang;
+  if (!['en', 'zh'].includes(resolvedLang)) {
+    return res.status(400).json({ error: 'default_lang must be en or zh' });
   }
   const id = uuidv4();
   const code = generateUniqueCode();
+  const inviteToken = crypto.randomBytes(16).toString('base64url');
+  const now = new Date().toISOString();
   // Keep generating admin_token for DB backward compat, but don't return it
   const adminToken = generateCode() + generateCode();
   try {
-    prepare('INSERT INTO groups (id, name, code, admin_token, passcode) VALUES (?, ?, ?, ?, ?)')
-      .run(id, name.trim(), code, adminToken, passcode || null);
+    runOnce(
+      'INSERT INTO groups (id, name, code, admin_token, invite_token, invite_enabled, access_version, roster_locked, retention_mode, default_lang, last_activity_at) VALUES (?, ?, ?, ?, ?, 1, 1, 0, ?, ?, ?)',
+      id, name.trim(), code, adminToken, inviteToken, resolvedRetention, resolvedLang, now
+    );
+    saveDb();
     const group = getOnce('SELECT * FROM groups WHERE id = ?', id);
-    auditLog(req, 'create', 'group', id, { name: name.trim(), code });
-    res.status(201).json(sanitizeGroup(group));
+    auditLog(req, 'create', 'group', id, { name: name.trim(), code, retention_mode: resolvedRetention, default_lang: resolvedLang });
+    res.status(201).json(sanitizeGroup(group, { isAdmin: true }));
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Failed to create group' });
@@ -379,18 +527,8 @@ app.post('/api/v1/groups', requireAdmin, (req, res) => {
 });
 
 app.get('/api/v1/groups/:code', (req, res) => {
-  const clientIp = getClientIp(req);
-  if (missingGroupLimiter.isLimited(clientIp)) {
-    return res.status(429).json({ error: 'Too many invalid group lookups. Please try again later.' });
-  }
-  const group = getOnce('SELECT * FROM groups WHERE code = ?', req.params.code);
-  if (!group) {
-    missingGroupLimiter.hit(clientIp);
-    return res.status(404).json({ error: 'Group not found' });
-  }
-
-  // Strip admin_token and plaintext passcode from public group response
-  const safeGroup = sanitizeGroup(group);
+  const group = req.group;
+  const safeGroup = sanitizeGroup(group, { isAdmin: req.isAdmin });
 
   const members = prepare('SELECT * FROM members WHERE group_id = ?').all(group.id);
   const expenses = prepare(
@@ -473,48 +611,120 @@ app.delete('/api/v1/groups/:code', requireAdmin, (req, res) => {
 });
 
 app.patch('/api/v1/groups/:code', async (req, res) => {
-  const group = getOnce('SELECT * FROM groups WHERE code = ?', req.params.code);
-  if (!group) return res.status(404).json({ error: 'Group not found' });
+  const group = req.group;
   const auth = await requireActorOrAdmin(req, group);
   if (!auth.ok) return res.status(401).json({ error: auth.error });
 
-  const { name, passcode: newPasscode } = req.body;
-  if (newPasscode !== undefined && !auth.isAdmin) {
-    return res.status(403).json({ error: 'Admin access required to update group passcode' });
-  }
-  if (name === undefined && newPasscode === undefined) {
+  const { name } = req.body;
+  if (name === undefined) {
     return res.status(400).json({ error: 'No fields to update' });
   }
-  if (name !== undefined && (typeof name !== 'string' || name.trim().length === 0 || name.trim().length > 50)) {
+  if (typeof name !== 'string' || name.trim().length === 0 || name.trim().length > 50) {
     return res.status(400).json({ error: 'Group name must be 1-50 characters' });
   }
-  if (newPasscode !== undefined && newPasscode !== null && (typeof newPasscode !== 'string' || newPasscode.length > 64)) {
-    return res.status(400).json({ error: 'Passcode must be a string up to 64 characters' });
-  }
-  const changes = {};
   try {
-    if (name !== undefined) {
-      runOnce('UPDATE groups SET name = ? WHERE id = ?', name.trim(), group.id);
-      changes.name = name.trim();
-    }
-    if (newPasscode !== undefined) {
-      runOnce('UPDATE groups SET passcode = ? WHERE id = ?', newPasscode || null, group.id);
-      changes.passcode = '***';
-    }
+    runOnce('UPDATE groups SET name = ? WHERE id = ?', name.trim(), group.id);
     saveDb();
-    auditLog(req, 'update', 'group', group.id, changes);
+    auditLog(req, 'update', 'group', group.id, { name: name.trim() });
     const updated = getOnce('SELECT * FROM groups WHERE id = ?', group.id);
-    res.json(sanitizeGroup(updated, { includePasscode: auth.isAdmin && newPasscode !== undefined }));
+    res.json(sanitizeGroup(updated, { isAdmin: req.isAdmin }));
   } catch (err) {
     res.status(500).json({ error: 'Failed to update group' });
   }
 });
 
+// ==================== ADMIN LIFECYCLE & ACCESS ROUTES ====================
+
+app.patch('/api/v1/groups/:code/settings', requireAdmin, (req, res) => {
+  const group = req.group;
+  const { retention_mode, invite_enabled, roster_locked, default_lang } = req.body || {};
+  if (retention_mode === undefined && invite_enabled === undefined && roster_locked === undefined && default_lang === undefined) {
+    return res.status(400).json({ error: 'No settings to update' });
+  }
+  const sets = [];
+  const values = [];
+  const changes = {};
+  if (retention_mode !== undefined) {
+    if (!['auto_archive', 'evergreen'].includes(retention_mode)) {
+      return res.status(400).json({ error: 'retention_mode must be auto_archive or evergreen' });
+    }
+    sets.push('retention_mode = ?');
+    values.push(retention_mode);
+    changes.retention_mode = retention_mode;
+  }
+  if (default_lang !== undefined) {
+    if (!['en', 'zh'].includes(default_lang)) {
+      return res.status(400).json({ error: 'default_lang must be en or zh' });
+    }
+    sets.push('default_lang = ?');
+    values.push(default_lang);
+    changes.default_lang = default_lang;
+  }
+  if (invite_enabled !== undefined) {
+    if (typeof invite_enabled !== 'boolean') {
+      return res.status(400).json({ error: 'invite_enabled must be a boolean' });
+    }
+    sets.push('invite_enabled = ?');
+    values.push(invite_enabled ? 1 : 0);
+    changes.invite_enabled = invite_enabled;
+  }
+  if (roster_locked !== undefined) {
+    if (typeof roster_locked !== 'boolean') {
+      return res.status(400).json({ error: 'roster_locked must be a boolean' });
+    }
+    sets.push('roster_locked = ?');
+    values.push(roster_locked ? 1 : 0);
+    changes.roster_locked = roster_locked;
+  }
+  runOnce(`UPDATE groups SET ${sets.join(', ')} WHERE id = ?`, ...values, group.id);
+  saveDb();
+  auditLog(req, 'settings', 'group', group.id, changes);
+  res.json(sanitizeGroup(getOnce('SELECT * FROM groups WHERE id = ?', group.id), { isAdmin: true }));
+});
+
+app.post('/api/v1/groups/:code/archive', requireAdmin, (req, res) => {
+  const group = req.group;
+  const now = new Date().toISOString();
+  runOnce('UPDATE groups SET archived_at = ? WHERE id = ?', now, group.id);
+  saveDb();
+  auditLog(req, 'archive', 'group', group.id, {});
+  res.json(sanitizeGroup(getOnce('SELECT * FROM groups WHERE id = ?', group.id), { isAdmin: true }));
+});
+
+app.post('/api/v1/groups/:code/reopen', requireAdmin, (req, res) => {
+  const group = req.group;
+  const now = new Date().toISOString();
+  runOnce('UPDATE groups SET archived_at = NULL, last_activity_at = ? WHERE id = ?', now, group.id);
+  saveDb();
+  auditLog(req, 'reopen', 'group', group.id, {});
+  res.json(sanitizeGroup(getOnce('SELECT * FROM groups WHERE id = ?', group.id), { isAdmin: true }));
+});
+
+app.post('/api/v1/groups/:code/invite/rotate', requireAdmin, (req, res) => {
+  const group = req.group;
+  const nextToken = crypto.randomBytes(16).toString('base64url');
+  runOnce('UPDATE groups SET invite_token = ? WHERE id = ?', nextToken, group.id);
+  saveDb();
+  auditLog(req, 'invite_rotate', 'group', group.id, {});
+  res.json(sanitizeGroup(getOnce('SELECT * FROM groups WHERE id = ?', group.id), { isAdmin: true }));
+});
+
+app.post('/api/v1/groups/:code/access/revoke', requireAdmin, (req, res) => {
+  const group = req.group;
+  const nextToken = crypto.randomBytes(16).toString('base64url');
+  runOnce('UPDATE groups SET access_version = COALESCE(access_version, 1) + 1, invite_token = ? WHERE id = ?', nextToken, group.id);
+  saveDb();
+  auditLog(req, 'access_revoke', 'group', group.id, {});
+  res.json(sanitizeGroup(getOnce('SELECT * FROM groups WHERE id = ?', group.id), { isAdmin: true }));
+});
+
 // ==================== MEMBER ROUTES ====================
 
 app.post('/api/v1/groups/:code/members', (req, res) => {
-  const group = prepare('SELECT * FROM groups WHERE code = ?').get(req.params.code);
-  if (!group) return res.status(404).json({ error: 'Group not found' });
+  const group = req.group;
+  if (group.roster_locked && !req.isAdmin) {
+    return res.status(403).json({ error: 'Member list is locked by admin' });
+  }
   const { name } = req.body;
   if (!name || name.trim().length === 0 || name.length > 30) {
     return res.status(400).json({ error: 'Member name must be 1-30 characters' });
@@ -620,14 +830,13 @@ app.patch('/api/v1/groups/:code/members/:id', async (req, res) => {
 });
 
 app.delete('/api/v1/groups/:code/members/:id', async (req, res) => {
-  const group = getGroupByCode(req.params.code);
-  if (!group) return res.status(404).json({ error: 'Group not found' });
+  const group = req.group;
+  if (group.roster_locked && !req.isAdmin) {
+    return res.status(403).json({ error: 'Member list is locked by admin' });
+  }
 
   // High-trust group management: allow either an admin session OR a current in-group member
-  const cookies = parseCookies(req.headers.cookie);
-  const sessionUser = cookies[COOKIE_NAME] ? await verifySession(cookies[COOKIE_NAME]) : null;
-  const isAdminSession = sessionUser && sessionUser.role === 'admin';
-  if (!isAdminSession) {
+  if (!req.isAdmin) {
     const { error: actorError } = requireActorMember(req, group);
     if (actorError) return res.status(401).json({ error: 'Group member or admin access required' });
   }
@@ -1220,9 +1429,13 @@ app.get('/api/v1/groups/:code/expenses/:id/attachments', (req, res) => {
   res.json(attachments);
 });
 
-// Serve attachment file
-app.get('/api/v1/attachments/:id/file', (req, res) => {
-  const att = prepare('SELECT * FROM attachments WHERE id = ?').get(req.params.id);
+// Serve attachment file (group-scoped)
+app.get('/api/v1/groups/:code/attachments/:id/file', (req, res) => {
+  const group = req.group;
+  const att = getOnce(
+    'SELECT a.* FROM attachments a JOIN expenses e ON a.expense_id = e.id WHERE a.id = ? AND e.group_id = ?',
+    req.params.id, group.id
+  );
   if (!att) return res.status(404).json({ error: 'Attachment not found' });
   let filePath = att.path;
   if (!filePath || !isInsideUploadDir(filePath) || !fs.existsSync(filePath)) {
@@ -1244,20 +1457,16 @@ app.get('/api/v1/attachments/:id/file', (req, res) => {
   res.sendFile(path.resolve(filePath));
 });
 
-// Delete attachment (requires in-group member of the owning group, or admin)
-app.delete('/api/v1/attachments/:id', async (req, res) => {
-  const att = getOnce('SELECT * FROM attachments WHERE id = ?', req.params.id);
-  if (!att) return res.status(404).json({ error: 'Attachment not found' });
-  const ownerGroup = getOnce(
-    'SELECT g.* FROM groups g JOIN expenses e ON e.group_id = g.id WHERE e.id = ?',
-    att.expense_id
+// Delete attachment (group-scoped; requires in-group member or admin)
+app.delete('/api/v1/groups/:code/attachments/:id', async (req, res) => {
+  const group = req.group;
+  const auth = await requireActorOrAdmin(req, group);
+  if (!auth.ok) return res.status(401).json({ error: auth.error });
+  const att = getOnce(
+    'SELECT a.* FROM attachments a JOIN expenses e ON a.expense_id = e.id WHERE a.id = ? AND e.group_id = ?',
+    req.params.id, group.id
   );
-  if (ownerGroup) {
-    const auth = await requireActorOrAdmin(req, ownerGroup);
-    if (!auth.ok) return res.status(401).json({ error: auth.error });
-  } else if (!(await isAdminRequest(req))) {
-    return res.status(401).json({ error: 'Group member or admin access required' });
-  }
+  if (!att) return res.status(404).json({ error: 'Attachment not found' });
   if (att.path && isInsideUploadDir(att.path)) {
     try { fs.unlinkSync(att.path); } catch {}
   }
@@ -1356,15 +1565,6 @@ app.patch('/api/v1/groups/:code/settlements/:id', async (req, res) => {
 });
 
 // ==================== NOTES ROUTES ====================
-
-// Normalize SQLite datetime('now') strings ('YYYY-MM-DD HH:MM:SS', UTC) into
-// ISO 8601 UTC with 'T' and 'Z' (contract format, set from JS for new writes).
-function normalizeDbTime(value) {
-  if (typeof value !== 'string') return value ?? null;
-  const m = value.match(/^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})$/);
-  if (m) return `${m[1]}T${m[2]}.000Z`;
-  return value;
-}
 
 // Note JSON contract: { id, title, body, pinned, author_member_id, author_name,
 // created_at, updated_at, revision }. author_name prefers the live member
@@ -1592,15 +1792,7 @@ function memberOfGroup(memberId, group) {
 // Lightweight group info: stay/travel_plans/lists(+items) plus counts. No
 // financial recomputation (the ledger reads keep their own paths).
 app.get('/api/v1/groups/:code/info', (req, res) => {
-  const clientIp = getClientIp(req);
-  if (missingGroupLimiter.isLimited(clientIp)) {
-    return res.status(429).json({ error: 'Too many invalid group lookups. Please try again later.' });
-  }
-  const group = getGroupByCode(req.params.code);
-  if (!group) {
-    missingGroupLimiter.hit(clientIp);
-    return res.status(404).json({ error: 'Group not found' });
-  }
+  const group = req.group;
 
   const stayRow = getOnce('SELECT * FROM stay WHERE group_id = ?', group.id);
   const stay = stayRow ? stayJson(stayRow) : null;
@@ -2020,6 +2212,7 @@ module.exports = {
   _resetRateLimiters: () => {
     missingGroupLimiter.reset();
     uploadLimiter.reset();
+    inviteLimiter.reset();
   },
 };
 

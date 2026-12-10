@@ -16,8 +16,10 @@
  *   - onSave(), onCancel()
  */
 import { useRef, useEffect } from 'react';
+import { useI18n } from './i18n';
 
 function NoteEditor({ draft, onDraftChange, saving, error, conflict, onLoadLatest, onKeepMine, onSave, onCancel }) {
+  const { t } = useI18n();
   const bodyRef = useRef(null);
 
   // Auto-grow: size to existing content, generous minimum (old NotesSheet pattern)
@@ -46,17 +48,17 @@ function NoteEditor({ draft, onDraftChange, saving, error, conflict, onLoadLates
         <div className="ns-conflict" role="alert">
           Edited by someone else since you started.
           <div className="ns-conflict-actions">
-            <button type="button" className="btn btn-ghost btn-xs" disabled={saving} onClick={onLoadLatest}>Load latest</button>
-            <button type="button" className="btn btn-ghost btn-xs" disabled={saving} onClick={onKeepMine}>Keep my version (copy text)</button>
+            <button type="button" className="btn btn-ghost btn-xs" disabled={saving} onClick={onLoadLatest}>{t('trip.loadLatest')}</button>
+            <button type="button" className="btn btn-ghost btn-xs" disabled={saving} onClick={onKeepMine}>{t('trip.keepMine')}</button>
           </div>
         </div>
       )}
-      <label className="ns-field-label" htmlFor="ns-editor-title">Title</label>
+      <label className="ns-field-label" htmlFor="ns-editor-title">{t('trip.titleLabel')}</label>
       <input id="ns-editor-title" className="form-input" type="text" maxLength={100}
         placeholder="Title (optional) — e.g. Airbnb, Schedule"
         disabled={saving} value={draft.title} onChange={e => onDraftChange({ title: e.target.value })} />
       <label className="ns-field-label" htmlFor="ns-editor-body">
-        Body <span className="ns-count">{draft.body.length}/4000</span>
+        {t('trip.bodyLabel')} <span className="ns-count">{draft.body.length}/4000</span>
       </label>
       <textarea id="ns-editor-body" ref={bodyRef} className="form-input ns-body-input" maxLength={4000}
         rows={4} placeholder="Note — address, confirmation code, plan…"
@@ -65,10 +67,10 @@ function NoteEditor({ draft, onDraftChange, saving, error, conflict, onLoadLates
       {error && <div className="error" role="alert">{error}</div>}
       <div className="ns-sticky-actions">
         <span className="ns-sticky-status" aria-live="polite">{status}</span>
-        <button type="button" className="btn btn-ghost btn-xs" disabled={saving} onClick={onCancel}>Cancel</button>
+        <button type="button" className="btn btn-ghost btn-xs" disabled={saving} onClick={onCancel}>{t('common.cancel')}</button>
         <button type="button" className="btn btn-primary btn-xs"
           disabled={saving || !(draft.body || '').trim()} onClick={onSave}>
-          {saving ? 'Saving…' : 'Save note'}
+          {saving ? t('common.saving') : t('trip.saveNote')}
         </button>
       </div>
     </div>

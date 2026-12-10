@@ -1,15 +1,18 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
-import { api, getSelectedMember, setSelectedMember, clearSelectedMember, removeRecentGroup } from '../api';
-import { GroupPage } from '@splitdumb/ui';
+import { useParams, useNavigate, Link } from 'react-router-dom';
+import { api, AUTH_SERVICE, getSelectedMember, setSelectedMember, clearSelectedMember, removeRecentGroup } from '../api';
+import { GroupPage, useI18n } from '@splitdumb/ui';
 import AttachmentManager from '../components/AttachmentManager';
 
 function Group() {
+  const { applyDefaultLang, t } = useI18n();
   const { code } = useParams();
   const navigate = useNavigate();
   const [group, setGroup] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [errorStatus, setErrorStatus] = useState(null);
+  const [errorCode, setErrorCode] = useState('');
   const [actor, setActor] = useState(null);
   const [actorChecked, setActorChecked] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
@@ -31,10 +34,14 @@ function Group() {
       if (requestId !== requests.group) return;
       setGroup(data);
       setError('');
+      setErrorStatus(null);
+      setErrorCode('');
     } catch (err) {
       if (requestId !== requests.group) return;
-      if (err.message === 'Group not found') removeRecentGroup(code);
+      if (err.status === 401 || err.status === 404 || err.message === 'Group not found') removeRecentGroup(code);
       setError(err.message);
+      setErrorStatus(err.status || null);
+      setErrorCode(err.body?.code || '');
     } finally {
       if (requestId === requests.group) setLoading(false);
     }
@@ -104,6 +111,12 @@ function Group() {
   }, [code, group]);
 
   useEffect(() => {
+    if (group?.default_lang) {
+      applyDefaultLang(group.default_lang);
+    }
+  }, [group?.default_lang, applyDefaultLang]);
+
+  useEffect(() => {
     if (group) {
       const saved = JSON.parse(localStorage.getItem('splitdumb_groups') || '[]');
       const entry = saved.find(g => g.code === group.code);
@@ -148,6 +161,11 @@ function Group() {
     deleteItem: async (itemId) => api.deleteItem(code, itemId),
     deleteGroup: async () => api.deleteGroup(code),
     updateGroup: async (data) => api.updateGroup(code, data),
+    updateGroupSettings: async (data) => api.updateGroupSettings(code, data),
+    archiveGroup: async () => api.archiveGroup(code),
+    reopenGroup: async () => api.reopenGroup(code),
+    rotateInvite: async () => api.rotateInvite(code),
+    revokeGroupAccess: async () => api.revokeGroupAccess(code),
     uploadAttachment: async (expenseId, file) => api.uploadAttachment(code, expenseId, file),
     selectMember: (member) => {
       setSelectedMember(code, { id: member.id, name: member.name, color: member.color });
@@ -164,12 +182,61 @@ function Group() {
     navigate('/splitdumb/');
   };
 
-  if (!actorChecked) return <div className="loading"><div className="spinner" /><p>Loading...</p></div>;
-  if (loading) return <div className="loading"><div className="spinner" /><p>Loading group...</p></div>;
-  if (!group) return <div className="error">{error || 'Group not found'}</div>;
+  if (!actorChecked) return <div className="loading"><div className="spinner" /><p>{t('common.loading')}</p></div>;
+  if (loading) return <div className="loading"><div className="spinner" /><p>{t('group.loading')}</p></div>;
+  if (!group) {
+    if (errorStatus === 401 || errorCode === 'GROUP_ACCESS_REQUIRED') {
+      const loginUrl = `${AUTH_SERVICE}/login?from=${encodeURIComponent(window.location.href)}`;
+      return (
+        <div style={{ maxWidth: 420, margin: '36px auto', padding: '0 16px' }}>
+          <div className="card" style={{ textAlign: 'center', padding: '28px 22px' }}>
+            <div style={{ fontSize: '2rem', marginBottom: 10 }}>🔒</div>
+            <h2 style={{ margin: '0 0 8px', fontSize: '1.15rem' }}>{t('group.accessRequiredTitle')}</h2>
+            <p style={{ color: 'var(--text-dim)', fontSize: '0.88rem', margin: '0 0 20px', lineHeight: 1.5 }}>
+              {t('group.accessRequiredSub')}
+            </p>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <Link to="/splitdumb/" className="btn btn-secondary">{t('common.backHome')}</Link>
+              <a href={loginUrl} style={{ color: 'var(--text-dim)', fontSize: '0.8rem', textDecoration: 'none', marginTop: 4 }}>
+                {t('home.adminLogin')}
+              </a>
+            </div>
+          </div>
+        </div>
+      );
+    }
+    if (errorStatus === 410 || errorCode === 'GROUP_ARCHIVED') {
+      return (
+        <div style={{ maxWidth: 420, margin: '36px auto', padding: '0 16px' }}>
+          <div className="card" style={{ textAlign: 'center', padding: '28px 22px' }}>
+            <div style={{ fontSize: '2rem', marginBottom: 10 }}>📦</div>
+            <h2 style={{ margin: '0 0 8px', fontSize: '1.15rem' }}>{t('group.archivedTitle')}</h2>
+            <p style={{ color: 'var(--text-dim)', fontSize: '0.88rem', margin: '0 0 20px', lineHeight: 1.5 }}>
+              {t('group.archivedSub')}
+            </p>
+            <Link to="/splitdumb/" className="btn btn-secondary">{t('common.backHome')}</Link>
+          </div>
+        </div>
+      );
+    }
+    return <div className="error">{error || t('group.notFound')}</div>;
+  }
 
   // Normalize data for shared component
-  const normalizedGroup = { name: group.name, code: group.code };
+  const normalizedGroup = {
+    name: group.name,
+    code: group.code,
+    invite_enabled: !!group.invite_enabled,
+    roster_locked: !!group.roster_locked,
+    retention_mode: group.retention_mode || 'auto_archive',
+    default_lang: group.default_lang || 'en',
+    is_archived: !!group.is_archived,
+    expires_at: group.expires_at || null,
+    invite_token: group.invite_token || null,
+  };
+  const shareUrl = group.invite_enabled && group.invite_token
+    ? `${window.location.origin}/splitdumb/join/${group.invite_token}`
+    : null;
   const normalizedMembers = group.members || [];
   const normalizedExpenses = (group.expenses || []).map(e => ({
     ...e,
@@ -192,6 +259,8 @@ function Group() {
       transactions={normalizedTransactions}
       actor={actor}
       adapter={adapter}
+      shareUrl={shareUrl}
+      rosterLocked={!!group.roster_locked}
       features={{ admin: isAdmin, searchFilter: true, auditLog: true, multiPayer: true, attachments: true }}
       onLeave={handleLeave}
       onSwitchIdentity={handleSwitchActor}

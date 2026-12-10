@@ -19,6 +19,7 @@ let http;
 let baseUrl;
 let adminCookie;
 let groupCode;
+let inviteToken;
 let memberId;
 let expenseId;
 
@@ -49,6 +50,7 @@ before(async () => {
   const g = await req('POST', '/api/v1/groups', { body: { name: 'Receipt Trip' } });
   assert.equal(g.status, 201);
   groupCode = g.json.code;
+  inviteToken = g.json.invite_token;
 
   const m = await req('POST', `/api/v1/groups/${groupCode}/members`, { body: { name: 'Alice' } });
   assert.equal(m.status, 201);
@@ -78,9 +80,12 @@ test('upload, list, view inline file, and delete attachment', async () => {
   const form = new FormData();
   form.append('receipt', new Blob([pngBytes], { type: 'image/png' }), 'receipt-test.png');
 
+  const { redeemAs } = require('./helpers.cjs');
+  const memberCookie = (await redeemAs(baseUrl, inviteToken)).cookie;
+
   const uploadRes = await fetch(`${baseUrl}/api/v1/groups/${groupCode}/expenses/${expenseId}/attachments`, {
     method: 'POST',
-    headers: { 'x-member-id': memberId },
+    headers: { cookie: memberCookie, 'x-member-id': memberId },
     body: form,
   });
   assert.equal(uploadRes.status, 201);
@@ -94,23 +99,29 @@ test('upload, list, view inline file, and delete attachment', async () => {
   assert.equal(listRes.json.length, 1);
   assert.equal(listRes.json[0].id, uploaded.id);
 
-  const fileRes = await fetch(`${baseUrl}/api/v1/attachments/${uploaded.id}/file`);
+  const fileRes = await fetch(`${baseUrl}/api/v1/groups/${groupCode}/attachments/${uploaded.id}/file`, {
+    headers: { cookie: adminCookie },
+  });
   assert.equal(fileRes.status, 200);
   assert.match(fileRes.headers.get('content-type') || '', /image\/png/);
   assert.match(fileRes.headers.get('content-disposition') || '', /^inline; filename="receipt-test\.png"$/);
   const bodyBuf = Buffer.from(await fileRes.arrayBuffer());
   assert.deepEqual(bodyBuf, pngBytes);
 
-  const delRes = await req('DELETE', `/api/v1/attachments/${uploaded.id}`, {
+  const delRes = await req('DELETE', `/api/v1/groups/${groupCode}/attachments/${uploaded.id}`, {
     headers: { 'x-member-id': memberId },
   });
   assert.equal(delRes.status, 200);
 
-  const missingRes = await fetch(`${baseUrl}/api/v1/attachments/${uploaded.id}/file`);
+  const missingRes = await fetch(`${baseUrl}/api/v1/groups/${groupCode}/attachments/${uploaded.id}/file`, {
+    headers: { cookie: adminCookie },
+  });
   assert.equal(missingRes.status, 404);
 });
 
-test('GET /api/v1/attachments/:id/file returns 404 for unknown id', async () => {
-  const res = await fetch(`${baseUrl}/api/v1/attachments/nonexistent-id/file`);
+test('GET /api/v1/groups/:code/attachments/:id/file returns 404 for unknown id', async () => {
+  const res = await fetch(`${baseUrl}/api/v1/groups/${groupCode}/attachments/nonexistent-id/file`, {
+    headers: { cookie: adminCookie },
+  });
   assert.equal(res.status, 404);
 });

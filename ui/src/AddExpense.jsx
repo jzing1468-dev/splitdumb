@@ -2,6 +2,7 @@ import { useState, useMemo, useEffect } from 'react';
 import { CATEGORY_MAP } from '@splitdumb/core/categories';
 import { applySubgroupHeads, parseAmountExpression } from '@splitdumb/core/splits';
 import NumberInput from './NumberInput';
+import { useI18n } from './i18n';
 
 /**
  * Shared AddExpense — pure React, receives data and callbacks as props.
@@ -17,6 +18,7 @@ import NumberInput from './NumberInput';
  *   - attachmentProps: object (optional, passed to AttachmentManager)
  */
 function AddExpense({ members, subgroups = [], expense, isDuplicate = false, adapter, features = {}, actor, onClose, onSaved, AttachmentManager, attachmentProps }) {
+  const { t } = useI18n();
   const isEditing = !!expense && !isDuplicate;
   const [description, setDescription] = useState(expense?.description || '');
   const [amount, setAmount] = useState(expense?.amount?.toString() || '');
@@ -128,7 +130,7 @@ function AddExpense({ members, subgroups = [], expense, isDuplicate = false, ada
     return [];
   });
   const [showDetails, setShowDetails] = useState(() => (
-    Boolean(isEditing && (expense?.category || expense?.notes || expense?.attachment_count > 0))
+    Boolean(isEditing && (expense?.notes || expense?.attachment_count > 0))
   ));
   const [exactAmounts, setExactAmounts] = useState(
     expense && (expense.split_type === 'exact' || expense.splitType === 'exact')
@@ -629,25 +631,18 @@ function AddExpense({ members, subgroups = [], expense, isDuplicate = false, ada
     const sgMembers = (sg.member_ids || []).filter(id => members?.some(m => m.id === id));
     if (sgMembers.length === 0) return;
     const hasHead = Array.isArray(sg.head_ids) && sg.head_ids.length > 0;
-
-    if (!hasHead) {
-      setSplitAmong(sgMembers);
-      return;
-    }
-
     const allSelected = splitAmong.length === (members?.length || 0);
     const allSgSelected = sgMembers.every(id => splitAmong.includes(id));
+
     if (allSelected && sgMembers.length < (members?.length || 0)) {
       setSplitAmong(sgMembers);
-      setActiveHeadSubgroupIds([sg.id]);
+      if (hasHead) setActiveHeadSubgroupIds([sg.id]);
     } else if (allSgSelected) {
-      const next = splitAmong.filter(id => !sgMembers.includes(id));
-      setSplitAmong(next);
-      setActiveHeadSubgroupIds(prev => prev.filter(id => id !== sg.id));
+      setSplitAmong(splitAmong.filter(id => !sgMembers.includes(id)));
+      if (hasHead) setActiveHeadSubgroupIds(prev => prev.filter(id => id !== sg.id));
     } else {
-      const next = [...new Set([...splitAmong, ...sgMembers])];
-      setSplitAmong(next);
-      setActiveHeadSubgroupIds(prev => (prev.includes(sg.id) ? prev : [...prev, sg.id]));
+      setSplitAmong([...new Set([...splitAmong, ...sgMembers])]);
+      if (hasHead) setActiveHeadSubgroupIds(prev => (prev.includes(sg.id) ? prev : [...prev, sg.id]));
     }
   };
 
@@ -789,19 +784,19 @@ function AddExpense({ members, subgroups = [], expense, isDuplicate = false, ada
   };
 
   const splitTypes = [
-    { key: 'equal', label: 'Equal' },
-    { key: 'itemized', label: 'Itemized' },
-    { key: 'shares', label: 'Shares' },
-    { key: 'nights', label: 'Per Day' },
-    { key: 'exact', label: 'Exact' },
-    { key: 'percentage', label: '%' },
+    { key: 'equal', label: t('exp.equal') },
+    { key: 'itemized', label: t('exp.itemized') },
+    { key: 'shares', label: t('exp.shares') },
+    { key: 'nights', label: t('exp.nights') },
+    { key: 'exact', label: t('exp.exact') },
+    { key: 'percentage', label: t('exp.percentage') },
   ];
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal" onClick={e => e.stopPropagation()}>
         <div className="modal-header">
-          <h2 className="modal-title">{isEditing ? 'Edit Expense' : 'Add Expense'}</h2>
+          <h2 className="modal-title">{isEditing ? t('exp.editTitle') : isDuplicate ? t('exp.duplicateTitle') : t('exp.addTitle')}</h2>
           <button className="modal-close" onClick={onClose}>✕</button>
         </div>
 
@@ -809,13 +804,13 @@ function AddExpense({ members, subgroups = [], expense, isDuplicate = false, ada
 
         <form onSubmit={handleSubmit}>
           <div className="form-group">
-            <label className="form-label">Description</label>
-            <input className="form-input" placeholder="e.g. Airbnb, dinner, gas" value={description}
+            <label className="form-label">{t('exp.description')}</label>
+            <input className="form-input" placeholder={t('exp.descPlaceholder')} value={description}
               onChange={e => setDescription(e.target.value)} maxLength={100} autoFocus />
           </div>
 
           <div className="form-group">
-            <label className="form-label">Amount{payers.length > 0 ? ' (sum of payers)' : ''}</label>
+            <label className="form-label">{t('exp.amount')}{payers.length > 0 ? t('exp.sumOfPayers') : ''}</label>
             {payers.length > 0 ? (
               <div className="form-input" style={{ opacity: 0.7, cursor: 'default' }}>
                 ${(payers.reduce((s, p) => s + (parseFloat(p.amount) || 0), 0)).toFixed(2)}
@@ -826,8 +821,33 @@ function AddExpense({ members, subgroups = [], expense, isDuplicate = false, ada
             )}
           </div>
 
+          <div className="form-group category-row">
+            <span className="category-row-label">{t('exp.category')}</span>
+            <div className="category-strip" role="group" aria-label={t('exp.category')}>
+              {Object.entries(CATEGORY_MAP).map(([key, cat]) => {
+                const active = category === key;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    className={`category-chip ${active ? 'selected' : category ? 'dimmed' : ''}`}
+                    style={active ? {
+                      background: `color-mix(in srgb, ${cat.color} 16%, transparent)`,
+                      borderColor: cat.color,
+                      color: cat.color,
+                    } : undefined}
+                    aria-pressed={active}
+                    onClick={() => setCategory(active ? '' : key)}
+                  >
+                    {t(`cat.${key}`)}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           <div className="form-group">
-            <label className="form-label">Who paid?</label>
+            <label className="form-label">{t('exp.paidBy')}</label>
             {payers.length === 0 ? (
               <select className="form-input" value={payerId} onChange={e => setPayerId(e.target.value)}>
                 <option value="">Select...</option>
@@ -849,7 +869,7 @@ function AddExpense({ members, subgroups = [], expense, isDuplicate = false, ada
                   setPayers([]);
                 }
               }} />
-              <label htmlFor="splitPayer" className="form-label" style={{ margin: 0, cursor: 'pointer' }}>Split payment (multiple payers)</label>
+              <label htmlFor="splitPayer" className="form-label" style={{ margin: 0, cursor: 'pointer' }}>{t('exp.splitPayment')}</label>
             </div>
           )}
 
@@ -885,11 +905,11 @@ function AddExpense({ members, subgroups = [], expense, isDuplicate = false, ada
 
           <div className="form-group" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <input type="checkbox" id="includePayer" checked={includePayer} onChange={e => setIncludePayer(e.target.checked)} />
-            <label htmlFor="includePayer" className="form-label" style={{ margin: 0, cursor: 'pointer' }}>Include payer in split</label>
+            <label htmlFor="includePayer" className="form-label" style={{ margin: 0, cursor: 'pointer' }}>{t('exp.includePayer')}</label>
           </div>
 
           <div className="form-group">
-            <label className="form-label">Split type</label>
+            <label className="form-label">{t('exp.splitType')}</label>
             <div className="split-type-toggle">
               {splitTypes.map(st => (
                 <button key={st.key} type="button" className={`split-type-btn ${splitType === st.key ? 'active' : ''}`}
@@ -899,31 +919,32 @@ function AddExpense({ members, subgroups = [], expense, isDuplicate = false, ada
           </div>
 
           <div className="form-group">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 2 }}>
-              <label className="form-label" style={{ marginBottom: 0 }}>Split among</label>
-              <button type="button" className="btn btn-ghost btn-xs" onClick={toggleAll}>
-                {splitAmong.length === members.length ? 'Deselect all' : 'Select all'}
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8 }}>
+              <label className="form-label" style={{ marginBottom: 0 }}>{t('exp.splitAmong')}</label>
+              <button type="button" className="split-action-btn" onClick={toggleAll}>
+                {splitAmong.length === members.length ? t('exp.deselectAll') : t('exp.selectAll')}
               </button>
             </div>
             {subgroups.length > 0 && (
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8, marginTop: 4 }}>
+              <div style={{ display: 'flex', gap: '6px 8px', flexWrap: 'wrap', marginBottom: 10 }}>
                 {subgroups.map(sg => {
                   const hasHead = Array.isArray(sg.head_ids) && sg.head_ids.length > 0;
-                  const sgMembers = sg.member_ids || [];
+                  const sgMembers = (sg.member_ids || []).filter(id => members?.some(m => m.id === id));
                   const headNames = hasHead
                     ? sg.head_ids.map(hid => members?.find(m => m.id === hid)?.name).filter(Boolean).join(', ')
                     : '';
-                  const isExactMask = !hasHead && sgMembers.length === splitAmong.length && sgMembers.every(id => splitAmong.includes(id));
-                  const isHeadActive = hasHead && activeHeadSubgroupIds.includes(sg.id) && sgMembers.some(id => splitAmong.includes(id));
-                  const isActive = isExactMask || isHeadActive;
+                  const allSelected = splitAmong.length === (members?.length || 0);
+                  const allSgSelected = sgMembers.length > 0 && sgMembers.every(id => splitAmong.includes(id));
+                  const isActive = allSgSelected && !(allSelected && sgMembers.length < (members?.length || 0));
                   return (
                     <button
                       key={sg.id}
                       type="button"
-                      className={`btn btn-xs ${isActive ? 'btn-primary' : 'btn-ghost'}`}
-                      style={{ width: 'auto', borderRadius: 'var(--radius-full)', fontSize: '0.72rem', padding: '3px 10px' }}
+                      className={`btn btn-xs ${isActive ? 'btn-primary' : 'btn-secondary'}`}
+                      style={{ width: 'auto', borderRadius: 'var(--radius-full)', fontSize: '0.72rem', padding: '4px 10px' }}
+                      aria-pressed={isActive}
                       onClick={() => applySubgroupPreset(sg)}
-                      title={hasHead ? `${sg.label} — billed to ${headNames}` : `Quick select ${sg.label} (${sgMembers.length} members)`}
+                      title={hasHead ? `${sg.label} — billed to ${headNames}` : `Toggle ${sg.label} (${sgMembers.length} members)`}
                     >
                       {hasHead ? `${sg.label} · → ${headNames}` : `${sg.label} (${sgMembers.length})`}
                     </button>
@@ -938,7 +959,7 @@ function AddExpense({ members, subgroups = [], expense, isDuplicate = false, ada
                   <span key={m.id} className={`member-chip ${splitAmong.includes(m.id) ? 'selected' : ''}`}
                     style={{
                       background: splitAmong.includes(m.id) && !excluded ? m.color + '20' : 'var(--surface2)',
-                      borderColor: splitAmong.includes(m.id) && !excluded ? m.color : 'transparent',
+                      borderColor: splitAmong.includes(m.id) && !excluded ? m.color : 'var(--border)',
                       opacity: excluded ? 0.35 : 1,
                       cursor: excluded ? 'not-allowed' : 'pointer',
                     }}
@@ -1116,7 +1137,7 @@ function AddExpense({ members, subgroups = [], expense, isDuplicate = false, ada
                         Remove
                       </button>
                     </div>
-                    <div className="member-chips" style={{ gap: 4 }}>
+                    <div className="member-chips" style={{ gap: 6 }}>
                       {effectiveSplitAmong.map(mid => {
                         const m = members?.find(mm => mm.id === mid);
                         const selected = (si.member_ids || []).includes(mid);
@@ -1235,7 +1256,7 @@ function AddExpense({ members, subgroups = [], expense, isDuplicate = false, ada
               {dayLabels.length > 0 && (
                 <div className="form-group">
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
-                    <label className="form-label" style={{ marginBottom: 0 }}>Who was there each day?</label>
+                    <label className="form-label" style={{ marginBottom: 0 }}>{t('exp.whoWasThere')}</label>
                     <button type="button" className="btn btn-ghost btn-xs"
                       onClick={() => setDaysInput(Object.fromEntries(effectiveSplitAmong.map(id => [id, [...dayLabels]])))}>Fill all</button>
                     <button type="button" className="btn btn-ghost btn-xs"
@@ -1398,7 +1419,6 @@ function AddExpense({ members, subgroups = [], expense, isDuplicate = false, ada
               {!showDetails && (
                 <span style={{ color: 'var(--text-muted)', marginLeft: 6, fontWeight: 400 }}>
                   {[
-                    category ? CATEGORY_MAP[category]?.label : null,
                     notes.trim() ? 'Note' : null,
                     pendingFiles.length > 0 ? `${pendingFiles.length} file${pendingFiles.length > 1 ? 's' : ''}` : null,
                     date,
@@ -1411,27 +1431,8 @@ function AddExpense({ members, subgroups = [], expense, isDuplicate = false, ada
           {showDetails && (
             <>
           <div className="form-group">
-            <label className="form-label">Category <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>(optional)</span></label>
-            <div className="member-chips">
-              {Object.entries(CATEGORY_MAP).map(([key, cat]) => (
-                <span key={key}
-                  className={`member-chip ${category === key ? 'selected' : ''}`}
-                  style={{
-                    background: category === key ? cat.color + '22' : 'var(--surface2)',
-                    borderColor: category === key ? cat.color + '60' : 'transparent',
-                    cursor: 'pointer',
-                    opacity: category && category !== key ? 0.5 : 1,
-                  }}
-                  onClick={() => setCategory(category === key ? '' : key)}>
-                  {cat.label}
-                </span>
-              ))}
-            </div>
-          </div>
-
-          <div className="form-group">
-            <label className="form-label">Notes <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>(optional)</span></label>
-            <textarea className="form-input" placeholder="e.g. included tip, bought at Costco" value={notes}
+            <label className="form-label">{t('exp.notes')} <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>{t('profile.optional')}</span></label>
+            <textarea className="form-input" placeholder={t('exp.notesPlaceholder')} value={notes}
               onChange={e => setNotes(e.target.value)} maxLength={500} rows={2}
               style={{ resize: 'vertical', minHeight: 44 }} />
           </div>
@@ -1439,14 +1440,14 @@ function AddExpense({ members, subgroups = [], expense, isDuplicate = false, ada
           {/* Attachments — server app only */}
           {features.attachments && AttachmentManager && isEditing && (
             <div className="form-group">
-              <label className="form-label">Attachments</label>
+              <label className="form-label">{t('exp.receipts')}</label>
               <AttachmentManager {...attachmentProps} />
             </div>
           )}
 
           {features.attachments && !isEditing && (
             <div className="form-group">
-              <label className="form-label">Attachments <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>(optional)</span></label>
+              <label className="form-label">{t('exp.receipts')} <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>{t('profile.optional')}</span></label>
               {pendingFiles.length > 0 && (
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
                   {pendingFiles.map((file, i) => (
@@ -1474,7 +1475,7 @@ function AddExpense({ members, subgroups = [], expense, isDuplicate = false, ada
                 </div>
               )}
               <label style={{ cursor: 'pointer', display: 'inline-block' }}>
-                <span className="btn btn-ghost btn-xs">{uploadingReceipts ? 'Uploading...' : '+ Attach files'}</span>
+                <span className="btn btn-ghost btn-xs">{uploadingReceipts ? t('exp.uploading') : t('exp.attachFiles')}</span>
                 <input type="file" accept="image/*,.pdf" onChange={e => {
                   const file = e.target.files[0];
                   if (file) setPendingFiles(prev => [...prev, file]);
@@ -1485,15 +1486,20 @@ function AddExpense({ members, subgroups = [], expense, isDuplicate = false, ada
           )}
 
           <div className="form-group">
-            <label className="form-label">Date</label>
+            <label className="form-label">{t('exp.date')}</label>
             <input className="form-input" type="date" value={date} onChange={e => setDate(e.target.value)} />
           </div>
             </>
           )}
 
-          <button className="btn btn-primary" type="submit" disabled={loading} style={{ marginTop: 4 }}>
-            {loading ? 'Saving...' : isEditing ? 'Update Expense' : 'Add Expense'}
-          </button>
+          <div style={{ display: 'flex', gap: 10, marginTop: 8 }}>
+            <button className="btn btn-secondary" type="button" onClick={onClose} style={{ flex: '0 0 auto', width: 'auto' }}>
+              {t('common.cancel')}
+            </button>
+            <button className="btn btn-primary" type="submit" disabled={loading} style={{ flex: 1 }}>
+              {loading ? t('exp.saving') : isEditing ? t('exp.saveChanges') : t('exp.saveExpense')}
+            </button>
+          </div>
         </form>
       </div>
     </div>

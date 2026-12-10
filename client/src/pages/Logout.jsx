@@ -1,37 +1,34 @@
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
+import { useNavigate, Link } from 'react-router-dom';
 import { authLogout, clearAuthState } from '../api';
+import { useI18n } from '@splitdumb/ui';
 
 function Logout() {
-  const [done, setDone] = useState(false);
+  const { t } = useI18n();
+  const navigate = useNavigate();
 
   useEffect(() => {
+    let cancelled = false;
     authLogout()
-      .then(() => {
+      .catch(() => {})
+      .finally(() => {
         clearAuthState();
-        setDone(true);
-        setTimeout(() => { window.location.href = '/splitdumb/'; }, 1500);
-      })
-      .catch(() => {
-        clearAuthState();
-        setDone(true);
-        setTimeout(() => { window.location.href = '/splitdumb/'; }, 1500);
+        if (!cancelled) {
+          navigate('/splitdumb/', { replace: true });
+        }
       });
-  }, []);
-
-  if (!done) {
-    return (
-      <div style={{ padding: '60px 24px', textAlign: 'center' }}>
-        <div className="spinner" />
-        <p style={{ marginTop: 12, color: 'var(--text-dim)' }}>Logging out...</p>
-      </div>
-    );
-  }
+    return () => { cancelled = true; };
+  }, [navigate]);
 
   return (
-    <div style={{ padding: '60px 24px', textAlign: 'center' }}>
-      <p style={{ fontSize: '1.1rem', marginBottom: 20 }}>
-        ✅ Logged out. Redirecting...
-      </p>
+    <div className="auth-card-wrap">
+      <div className="card auth-card">
+        <div className="spinner" />
+        <p className="auth-card-sub" style={{ marginTop: 12 }}>
+          {t('logout.signingOut')}
+        </p>
+        <Link to="/splitdumb/" className="btn btn-secondary" style={{ marginTop: 12 }}>{t('common.backHome')}</Link>
+      </div>
     </div>
   );
 }

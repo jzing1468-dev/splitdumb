@@ -10,6 +10,8 @@
 import { useState } from 'react';
 import { fmtNoteDate } from './dateFormat';
 import { displayTitle } from './noteSearch';
+import { copyText } from './clipboard';
+import { useI18n } from './i18n';
 
 /** Only http(s) URLs become links; everything else stays plain text. */
 const URL_RE = /(https?:\/\/[^\s<>"']+)/g;
@@ -84,16 +86,17 @@ function renderBody(body) {
 }
 
 function NoteReader({ note, onBack, onEdit, onTogglePin, onDelete }) {
+  const { t } = useI18n();
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState('');
 
   const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(note.body || '');
+    const ok = await copyText(note.body || '');
+    if (ok) {
       setCopied(true);
       setCopyError('');
       window.setTimeout(() => setCopied(false), 1600);
-    } catch (err) {
+    } else {
       setCopyError('Copy failed — select the text and copy manually.');
     }
   };
@@ -104,25 +107,25 @@ function NoteReader({ note, onBack, onEdit, onTogglePin, onDelete }) {
 
   return (
     <div className="ns-reader">
-      <button type="button" className="btn btn-ghost btn-xs ns-back" onClick={onBack}>← All notes</button>
+      <button type="button" className="btn btn-ghost btn-xs ns-back" onClick={onBack}>{t('trip.back')}</button>
       <h2 className="ns-reader-title">
         {displayTitle(note)}{note.pinned && <span className="ns-pin-flag">📌</span>}
       </h2>
       <div className="ns-reader-meta">
-        {note.author_name || '?'} · Created {created}{edited}
+        {note.author_name || '?'} · {created}{edited}
       </div>
       <div className="ns-reader-body">{renderBody(note.body)}</div>
       {copyError && <div className="error" role="alert">{copyError}</div>}
       <div className="ns-reader-actions">
-        <button type="button" className="btn btn-ghost btn-xs" onClick={onEdit}>✏️ Edit</button>
+        <button type="button" className="btn btn-ghost btn-xs" onClick={onEdit}>✏️ {t('common.edit')}</button>
         <button type="button" className="btn btn-ghost btn-xs" onClick={copy}>
-          {copied ? '✓ Copied' : '📋 Copy note'}
+          {copied ? t('trip.copied') : `📋 ${t('trip.copy')}`}
         </button>
         <button type="button" className="btn btn-ghost btn-xs" onClick={() => onTogglePin(note)}>
-          {note.pinned ? '📌 Unpin' : '📌 Pin'}
+          {note.pinned ? `📌 ${t('trip.unpin')}` : `📌 ${t('trip.pin')}`}
         </button>
         <span className="ns-flex" />
-        <button type="button" className="btn btn-danger-outline btn-xs" onClick={() => onDelete(note)}>🗑 Delete</button>
+        <button type="button" className="btn btn-danger-outline btn-xs" onClick={() => onDelete(note)}>🗑 {t('common.delete')}</button>
       </div>
     </div>
   );

@@ -25,6 +25,8 @@ let proxyHttp;
 let proxyBase;
 let staticDir;
 let adminCookie;
+let memberCookie1;
+let memberCookie2;
 let groupCode;
 let otherGroupCode;
 let aliceId;
@@ -47,11 +49,11 @@ async function req(method, url, { body, headers, cookie } = {}) {
   return { status: res.status, json, text, headers: res.headers };
 }
 
+const { makeAdminCookie, redeemAs } = require('./helpers.cjs');
+
 before(async () => {
   await db.init();
-  adminCookie = `johnzhong_session=${await new SignJWT({ username: 'tester', role: 'admin' })
-    .setProtectedHeader({ alg: 'HS256' })
-    .sign(new TextEncoder().encode(process.env.AUTH_SECRET))}`;
+  adminCookie = await makeAdminCookie();
 
   apiHttp = server.app.listen(0, '127.0.0.1');
   await new Promise(r => apiHttp.once('listening', r));
@@ -68,20 +70,23 @@ before(async () => {
   const g1 = await req('POST', '/api/v1/groups', { cookie: adminCookie, body: { name: 'Sec Trip', passcode: '9999' } });
   assert.equal(g1.status, 201);
   groupCode = g1.json.code;
+  memberCookie1 = (await redeemAs(apiBase, g1.json.invite_token)).cookie;
 
   const g2 = await req('POST', '/api/v1/groups', { cookie: adminCookie, body: { name: 'Other Trip' } });
   assert.equal(g2.status, 201);
   otherGroupCode = g2.json.code;
+  memberCookie2 = (await redeemAs(apiBase, g2.json.invite_token)).cookie;
 
-  const m1 = await req('POST', `/api/v1/groups/${groupCode}/members`, { body: { name: 'Alice' } });
+  const m1 = await req('POST', `/api/v1/groups/${groupCode}/members`, { cookie: memberCookie1, body: { name: 'Alice' } });
   assert.equal(m1.status, 201);
   aliceId = m1.json.id;
 
-  const m2 = await req('POST', `/api/v1/groups/${otherGroupCode}/members`, { body: { name: 'Outsider' } });
+  const m2 = await req('POST', `/api/v1/groups/${otherGroupCode}/members`, { cookie: memberCookie2, body: { name: 'Outsider' } });
   assert.equal(m2.status, 201);
   outsiderId = m2.json.id;
 
   const exp = await req('POST', `/api/v1/groups/${groupCode}/expenses`, {
+    cookie: memberCookie1,
     headers: { 'x-member-id': aliceId },
     body: { description: 'Hotel', amount: 100, payer_id: aliceId, split_type: 'equal', split_among: [aliceId] },
   });
@@ -99,6 +104,7 @@ after(async () => {
 
 test('CORS fails closed when CORS_ORIGIN is unset and headers omit X-Powered-By', async () => {
   const res = await req('GET', `/api/v1/groups/${groupCode}`, {
+    cookie: memberCookie1,
     headers: { origin: 'https://evil.example' },
   });
   assert.equal(res.status, 200);
@@ -109,11 +115,10 @@ test('CORS fails closed when CORS_ORIGIN is unset and headers omit X-Powered-By'
 });
 
 test('group responses strip admin_token and public GET/admin list omit plaintext passcode', async () => {
-  const pub = await req('GET', `/api/v1/groups/${groupCode}`);
+  const pub = await req('GET', `/api/v1/groups/${groupCode}`, { cookie: memberCookie1 });
   assert.equal(pub.status, 200);
   assert.equal('admin_token' in pub.json, false);
   assert.equal('passcode' in pub.json, false);
-  assert.equal(pub.json.has_passcode, true);
 
   const adminList = await req('GET', '/api/v1/admin/groups', { cookie: adminCookie });
   assert.equal(adminList.status, 200);
@@ -126,15 +131,9 @@ test('group responses strip admin_token and public GET/admin list omit plaintext
   const unauthPatch = await req('PATCH', `/api/v1/groups/${groupCode}`, { body: { name: 'Hacked' } });
   assert.equal(unauthPatch.status, 401);
 
-  // In-group member cannot change passcode -> 403
-  const memberPasscode = await req('PATCH', `/api/v1/groups/${groupCode}`, {
-    headers: { 'x-member-id': aliceId },
-    body: { passcode: '0000' },
-  });
-  assert.equal(memberPasscode.status, 403);
-
   // In-group member rename works and does not leak admin_token or passcode
   const memberRename = await req('PATCH', `/api/v1/groups/${groupCode}`, {
+    cookie: memberCookie1,
     headers: { 'x-member-id': aliceId },
     body: { name: 'Sec Trip Renamed' },
   });
@@ -146,39 +145,46 @@ test('group responses strip admin_token and public GET/admin list omit plaintext
 test('mutations reject unauthenticated callers and cross-group actors', async () => {
   // Member edit without auth
   assert.equal((await req('PATCH', `/api/v1/groups/${groupCode}/members/${aliceId}`, {
+    cookie: memberCookie1,
     body: { venmo_link: '@attacker' },
   })).status, 401);
 
   // Expense create/edit/delete without auth
   assert.equal((await req('POST', `/api/v1/groups/${groupCode}/expenses`, {
+    cookie: memberCookie1,
     body: { description: 'Fake', amount: 10, payer_id: aliceId, split_type: 'equal' },
   })).status, 401);
   assert.equal((await req('PATCH', `/api/v1/groups/${groupCode}/expenses/${expenseId}`, {
+    cookie: memberCookie1,
     body: { description: 'Tampered' },
   })).status, 401);
-  assert.equal((await req('DELETE', `/api/v1/groups/${groupCode}/expenses/${expenseId}`)).status, 401);
+  assert.equal((await req('DELETE', `/api/v1/groups/${groupCode}/expenses/${expenseId}`, { cookie: memberCookie1 })).status, 401);
 
   // Cross-group member cannot edit expense
   assert.equal((await req('PATCH', `/api/v1/groups/${groupCode}/expenses/${expenseId}`, {
+    cookie: memberCookie1,
     headers: { 'x-member-id': outsiderId },
     body: { description: 'CrossGroup' },
   })).status, 401);
 
   // Settlement create without auth
   assert.equal((await req('POST', `/api/v1/groups/${groupCode}/settlements`, {
+    cookie: memberCookie1,
     body: { from_id: aliceId, to_id: outsiderId, amount: 10 },
   })).status, 401);
 
   // Note patch/delete without auth
   const note = await req('POST', `/api/v1/groups/${groupCode}/notes`, {
+    cookie: memberCookie1,
     headers: { 'x-member-id': aliceId },
     body: { body: 'Door code 1234' },
   });
   assert.equal(note.status, 201);
   assert.equal((await req('PATCH', `/api/v1/groups/${groupCode}/notes/${note.json.id}`, {
+    cookie: memberCookie1,
     body: { body: 'Tampered' },
   })).status, 401);
-  assert.equal((await req('DELETE', `/api/v1/groups/${groupCode}/notes/${note.json.id}`)).status, 401);
+  assert.equal((await req('DELETE', `/api/v1/groups/${groupCode}/notes/${note.json.id}`, { cookie: memberCookie1 })).status, 401);
 });
 
 test('attachments enforce actor auth, magic-byte validation, and cross-group delete isolation', async () => {
@@ -187,6 +193,7 @@ test('attachments enforce actor auth, magic-byte validation, and cross-group del
   unauthForm.append('receipt', new Blob([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], { type: 'image/png' }), 'a.png');
   const unauthUp = await fetch(`${apiBase}/api/v1/groups/${groupCode}/expenses/${expenseId}/attachments`, {
     method: 'POST',
+    headers: { cookie: memberCookie1 },
     body: unauthForm,
   });
   assert.equal(unauthUp.status, 401);
@@ -196,7 +203,7 @@ test('attachments enforce actor auth, magic-byte validation, and cross-group del
   fakeForm.append('receipt', new Blob(['<html>not a png</html>'], { type: 'image/png' }), 'fake.png');
   const fakeUp = await fetch(`${apiBase}/api/v1/groups/${groupCode}/expenses/${expenseId}/attachments`, {
     method: 'POST',
-    headers: { 'x-member-id': aliceId },
+    headers: { cookie: memberCookie1, 'x-member-id': aliceId },
     body: fakeForm,
   });
   assert.equal(fakeUp.status, 400);
@@ -208,7 +215,7 @@ test('attachments enforce actor auth, magic-byte validation, and cross-group del
   badExtForm.append('receipt', new Blob(['<svg></svg>'], { type: 'image/svg+xml' }), 'xss.svg');
   const badExtUp = await fetch(`${apiBase}/api/v1/groups/${groupCode}/expenses/${expenseId}/attachments`, {
     method: 'POST',
-    headers: { 'x-member-id': aliceId },
+    headers: { cookie: memberCookie1, 'x-member-id': aliceId },
     body: badExtForm,
   });
   assert.equal(badExtUp.status, 400);
@@ -220,26 +227,29 @@ test('attachments enforce actor auth, magic-byte validation, and cross-group del
   validForm.append('receipt', new Blob([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], { type: 'image/png' }), 'real.png');
   const validUp = await fetch(`${apiBase}/api/v1/groups/${groupCode}/expenses/${expenseId}/attachments`, {
     method: 'POST',
-    headers: { 'x-member-id': aliceId },
+    headers: { cookie: memberCookie1, 'x-member-id': aliceId },
     body: validForm,
   });
   assert.equal(validUp.status, 201);
   const att = await validUp.json();
 
   // Unauthenticated and cross-group DELETE rejected
-  assert.equal((await req('DELETE', `/api/v1/attachments/${att.id}`)).status, 401);
-  assert.equal((await req('DELETE', `/api/v1/attachments/${att.id}`, {
+  assert.equal((await req('DELETE', `/api/v1/groups/${groupCode}/attachments/${att.id}`)).status, 401);
+  assert.equal((await req('DELETE', `/api/v1/groups/${groupCode}/attachments/${att.id}`, {
+    cookie: memberCookie1,
     headers: { 'x-member-id': outsiderId },
   })).status, 401);
 
   // Owning group member DELETE succeeds
-  assert.equal((await req('DELETE', `/api/v1/attachments/${att.id}`, {
+  assert.equal((await req('DELETE', `/api/v1/groups/${groupCode}/attachments/${att.id}`, {
+    cookie: memberCookie1,
     headers: { 'x-member-id': aliceId },
   })).status, 200);
 });
 
-test('DoS caps reject huge nights ranges, oversized descriptions, malformed JSON, and excessive 404 lookups', async () => {
+test('DoS caps reject huge nights ranges, oversized descriptions, malformed JSON, and excessive 401 probes', async () => {
   const hugeNights = await req('POST', `/api/v1/groups/${groupCode}/expenses`, {
+    cookie: memberCookie1,
     headers: { 'x-member-id': aliceId },
     body: {
       description: 'Huge stay',
@@ -255,6 +265,7 @@ test('DoS caps reject huge nights ranges, oversized descriptions, malformed JSON
   assert.match(hugeNights.json.error, /366/);
 
   const hugeDateRange = await req('POST', `/api/v1/groups/${groupCode}/expenses`, {
+    cookie: memberCookie1,
     headers: { 'x-member-id': aliceId },
     body: {
       description: 'Decade stay',
@@ -270,6 +281,7 @@ test('DoS caps reject huge nights ranges, oversized descriptions, malformed JSON
   assert.equal(hugeDateRange.status, 400);
 
   const longDesc = await req('POST', `/api/v1/groups/${groupCode}/expenses`, {
+    cookie: memberCookie1,
     headers: { 'x-member-id': aliceId },
     body: {
       description: 'x'.repeat(201),
@@ -281,17 +293,17 @@ test('DoS caps reject huge nights ranges, oversized descriptions, malformed JSON
   assert.equal(longDesc.status, 400);
 
   // Malformed JSON returns clean 400 JSON without stack trace
-  const badJson = await req('POST', `/api/v1/groups/${groupCode}/members`, { body: '{bad json' });
+  const badJson = await req('POST', `/api/v1/groups/${groupCode}/members`, { cookie: memberCookie1, body: '{bad json' });
   assert.equal(badJson.status, 400);
   assert.equal(badJson.json.error, 'Invalid JSON body');
 
-  // Rate limiter kicks in after 30 invalid group code probes from one IP
+  // Rate limiter kicks in after 30 unauthenticated group code probes from one IP
   server._resetRateLimiters();
   for (let i = 0; i < 30; i++) {
     const r = await req('GET', `/api/v1/groups/NOPE${String(i).padStart(2, '0')}`, {
       headers: { 'cf-connecting-ip': '203.0.113.99' },
     });
-    assert.equal(r.status, 404);
+    assert.equal(r.status, 401);
   }
   const blocked = await req('GET', `/api/v1/groups/${groupCode}`, {
     headers: { 'cf-connecting-ip': '203.0.113.99' },
@@ -320,13 +332,15 @@ test('proxy.js sets security headers, blocks path traversal and .map files, and 
   const bigBody = JSON.stringify({ name: 'a'.repeat(1024 * 1024 + 100) });
   const bigRes = await fetch(`${proxyBase}/splitdumb/api/v1/groups/${groupCode}/members`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', cookie: memberCookie1 },
     body: bigBody,
   });
   assert.equal(bigRes.status, 413);
 
   // Valid API proxying works with security headers
-  const apiRes = await fetch(`${proxyBase}/splitdumb/api/v1/groups/${groupCode}`);
+  const apiRes = await fetch(`${proxyBase}/splitdumb/api/v1/groups/${groupCode}`, {
+    headers: { cookie: memberCookie1 },
+  });
   assert.equal(apiRes.status, 200);
   assert.equal(apiRes.headers.get('referrer-policy'), 'no-referrer');
   assert.match(apiRes.headers.get('cache-control') || '', /no-store/);

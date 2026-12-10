@@ -11,6 +11,7 @@
  */
 import { fmtNoteDate } from './dateFormat';
 import { displayTitle } from './noteSearch';
+import { useI18n } from './i18n';
 
 /** First non-empty body line, used for the one-line preview. */
 function previewLine(note) {
@@ -38,22 +39,23 @@ function NoteRow({ note, onOpen }) {
 }
 
 function NotesIndex({ totalNotes, pinnedRows, rows, query, onQueryChange, sort, onSortToggle, onOpen, onNew, searchRef }) {
+  const { t } = useI18n();
   const matchCount = pinnedRows.length + rows.length;
   return (
     <div className="ns-index">
       <div className="ns-index-top">
-        <input ref={searchRef} className="form-input ns-search" type="search" placeholder="Search notes…"
-          aria-label="Search notes" value={query} onChange={e => onQueryChange(e.target.value)} />
+        <input ref={searchRef} className="form-input ns-search" type="search" placeholder={t('trip.searchNotes')}
+          aria-label={t('trip.searchNotes')} value={query} onChange={e => onQueryChange(e.target.value)} />
         <button type="button" className="btn btn-ghost btn-xs ns-sort-toggle" onClick={onSortToggle}
           title="Toggle sort order">
           {sort === 'updated' ? '⇅ Recently updated' : '⇅ Title A–Z'}
         </button>
-        <button type="button" className="btn btn-primary btn-xs" onClick={onNew}>＋ New note</button>
+        <button type="button" className="btn btn-primary btn-xs" onClick={onNew}>{t('trip.newNote')}</button>
       </div>
       {totalNotes === 0 ? (
         <div className="empty-state" style={{ padding: '30px 0' }}>
           <span className="icon" style={{ color: 'var(--text-muted)' }}>📝</span>
-          <p>No notes yet</p>
+          <p>{t('trip.noNotes')}</p>
           <p style={{ fontSize: '0.82rem' }}>Add Airbnb details, schedules, packing lists…</p>
         </div>
       ) : matchCount === 0 ? (
