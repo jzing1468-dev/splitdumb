@@ -304,6 +304,16 @@ function deleteAttachmentsForExpense(expenseId) {
   runOnce('DELETE FROM attachments WHERE expense_id = ?', expenseId);
 }
 
+function deleteAttachmentsForSettlement(settlementId) {
+  const atts = allOnce('SELECT id, path FROM settlement_attachments WHERE settlement_id = ?', settlementId);
+  for (const a of atts) {
+    if (a.path && isInsideUploadDir(a.path)) {
+      try { fs.unlinkSync(a.path); } catch {}
+    }
+  }
+  runOnce('DELETE FROM settlement_attachments WHERE settlement_id = ?', settlementId);
+}
+
 // ---- One-shot statement helpers ----
 // prepare() allocates a new sql.js statement per call; free it when done so
 // repeated requests do not grow memory without bound.
@@ -432,15 +442,20 @@ function generateUniqueCode() {
 
 /**
  * Server wrapper: gather data from DB, then call core's pure calculateSimplifiedDebts.
+ * By default includes both 'confirmed' and 'pending' settlements so unconfirmed
+ * payments reserve the creditor's balance and prevent double-routing / overpayments.
+ * Pass { includePending: false } when confirmed-only balances are required (e.g. member removal).
  */
-function calculateSimplifiedDebtsFromDb(groupId) {
+function calculateSimplifiedDebtsFromDb(groupId, { includePending = true } = {}) {
   const members = prepare('SELECT id, name FROM members WHERE group_id = ?').all(groupId);
   const expenses = prepare('SELECT id, payer_id, amount, payers_data FROM expenses WHERE group_id = ?').all(groupId);
   const allSplits = prepare(
     'SELECT s.expense_id, s.member_id, s.share FROM splits s JOIN expenses e ON s.expense_id = e.id WHERE e.group_id = ?'
   ).all(groupId);
   const settlements = prepare(
-    "SELECT from_id, to_id, amount FROM settlements WHERE group_id = ? AND status = 'confirmed'"
+    includePending
+      ? "SELECT from_id, to_id, amount FROM settlements WHERE group_id = ? AND status IN ('confirmed', 'pending')"
+      : "SELECT from_id, to_id, amount FROM settlements WHERE group_id = ? AND status = 'confirmed'"
   ).all(groupId);
   return calculateSimplifiedDebts(members, expenses, allSplits, settlements);
 }
@@ -651,7 +666,13 @@ app.get('/api/v1/groups/:code', (req, res) => {
 
   const settlements = prepare(
     'SELECT s.*, m1.name as from_name, m2.name as to_name FROM settlements s JOIN members m1 ON s.from_id = m1.id JOIN members m2 ON s.to_id = m2.id WHERE s.group_id = ? ORDER BY s.created_at DESC'
-  ).all(group.id);
+  ).all(group.id).map(s => {
+    const attachments = allOnce(
+      'SELECT id, filename, mimetype, size, created_at FROM settlement_attachments WHERE settlement_id = ? ORDER BY created_at ASC',
+      s.id
+    );
+    return { ...s, attachments };
+  });
 
   // Notes via LEFT JOIN so notes whose author is gone still appear; author
   // name falls back live member > notes.author_name snapshot > 'Former member'.
@@ -689,7 +710,9 @@ app.delete('/api/v1/groups/:code', requireGroupOwnerOrMaster, (req, res) => {
   runOnce('DELETE FROM stay WHERE group_id = ?', group.id);
   runOnce('DELETE FROM subgroups WHERE group_id = ?', group.id);
   runOnce('DELETE FROM group_admins WHERE group_id = ?', group.id);
-  // Delete cascading: settlements, splits, expenses, notes, members, then group
+  // Delete cascading: settlement attachments, settlements, splits, expenses, notes, members, then group
+  const settlementIds = allOnce('SELECT id FROM settlements WHERE group_id = ?', group.id);
+  settlementIds.forEach(s => deleteAttachmentsForSettlement(s.id));
   prepare('DELETE FROM settlements WHERE group_id = ?').run(group.id);
   prepare('DELETE FROM notes WHERE group_id = ?').run(group.id);
   const expIds = prepare('SELECT id FROM expenses WHERE group_id = ?').all(group.id);
@@ -939,7 +962,7 @@ app.delete('/api/v1/groups/:code/members/:id', async (req, res) => {
   if (!member) return res.status(404).json({ error: 'Member not found' });
 
   const force = req.query.force === 'true';
-  const debts = calculateSimplifiedDebtsFromDb(group.id);
+  const debts = calculateSimplifiedDebtsFromDb(group.id, { includePending: false });
   const balance = debts.balances[member.id]?.balance || 0;
 
   if (!force && Math.abs(balance) > 0.01) {
@@ -967,7 +990,12 @@ app.delete('/api/v1/groups/:code/members/:id', async (req, res) => {
       runOnce('DELETE FROM splits WHERE expense_id = ?', e.id);
       runOnce('DELETE FROM expenses WHERE id = ?', e.id);
     });
-    // Remove settlements involving this member
+    // Remove settlements involving this member (and their evidence attachments)
+    const memberSettlements = allOnce(
+      'SELECT id FROM settlements WHERE (from_id = ? OR to_id = ?) AND group_id = ?',
+      req.params.id, req.params.id, group.id
+    );
+    memberSettlements.forEach(s => deleteAttachmentsForSettlement(s.id));
     runOnce("DELETE FROM settlements WHERE (from_id = ? OR to_id = ?) AND group_id = ?",
       req.params.id, req.params.id, group.id);
     // Detachment is an edit: invalidate retained drafts of surviving resources.
@@ -1628,6 +1656,7 @@ app.delete('/api/v1/groups/:code/settlements/:id', async (req, res) => {
     return res.status(400).json({ error: 'Confirmed settlements cannot be deleted' });
   }
 
+  deleteAttachmentsForSettlement(req.params.id);
   runOnce('DELETE FROM settlements WHERE id = ?', req.params.id);
   saveDb();
   const fromName = getOnce('SELECT name FROM members WHERE id = ?', settlement.from_id)?.name || '?';
@@ -1645,17 +1674,127 @@ app.patch('/api/v1/groups/:code/settlements/:id', async (req, res) => {
   if (!settlement) return res.status(404).json({ error: 'Settlement not found' });
 
   const { status } = req.body;
-  if (!['confirmed', 'disputed'].includes(status)) return res.status(400).json({ error: 'Status must be confirmed or disputed' });
+  if (!['pending', 'confirmed', 'disputed'].includes(status)) {
+    return res.status(400).json({ error: 'Status must be pending, confirmed, or disputed' });
+  }
 
   prepare('UPDATE settlements SET status = ? WHERE id = ?').run(status, req.params.id);
   saveDb();
   const fromName = prepare('SELECT name FROM members WHERE id = ?').get(settlement.from_id)?.name || '?';
   const toName = prepare('SELECT name FROM members WHERE id = ?').get(settlement.to_id)?.name || '?';
-  auditLog(req, status, 'settlement', req.params.id, { from: fromName, to: toName, amount: settlement.amount });
+  const auditAction = status === 'pending' && settlement.status === 'confirmed' ? 'unconfirmed' : status;
+  auditLog(req, auditAction, 'settlement', req.params.id, { from: fromName, to: toName, amount: settlement.amount });
   const updated = prepare(
     'SELECT s.*, m1.name as from_name, m2.name as to_name FROM settlements s JOIN members m1 ON s.from_id = m1.id JOIN members m2 ON s.to_id = m2.id WHERE s.id = ?'
   ).get(req.params.id);
   res.json(updated);
+});
+
+// ==================== SETTLEMENT EVIDENCE ATTACHMENT ROUTES ====================
+
+async function requireSettlementBeforeUpload(req, res, next) {
+  const group = getOnce('SELECT * FROM groups WHERE code = ?', req.params.code);
+  if (!group) return res.status(404).json({ error: 'Group not found' });
+  const auth = await requireActorOrAdmin(req, group);
+  if (!auth.ok) return res.status(401).json({ error: auth.error });
+  const settlement = getOnce('SELECT * FROM settlements WHERE id = ? AND group_id = ?', req.params.id, group.id);
+  if (!settlement) return res.status(404).json({ error: 'Settlement not found' });
+
+  const clientIp = getClientIp(req);
+  if (uploadLimiter.isLimited(clientIp)) {
+    return res.status(429).json({ error: 'Too many uploads. Please try again later.' });
+  }
+  const sCount = getOnce('SELECT COUNT(*) AS c FROM settlement_attachments WHERE settlement_id = ?', settlement.id)?.c || 0;
+  if (sCount >= MAX_ATTACHMENTS_PER_EXPENSE) {
+    return res.status(400).json({ error: `Maximum ${MAX_ATTACHMENTS_PER_EXPENSE} attachments per settlement` });
+  }
+  const grpCount = getOnce(
+    'SELECT COUNT(*) AS c FROM settlement_attachments a JOIN settlements s ON a.settlement_id = s.id WHERE s.group_id = ?',
+    group.id
+  )?.c || 0;
+  if (grpCount >= MAX_ATTACHMENTS_PER_GROUP) {
+    return res.status(400).json({ error: `Maximum ${MAX_ATTACHMENTS_PER_GROUP} settlement attachments per group` });
+  }
+
+  uploadLimiter.hit(clientIp);
+  req._group = group;
+  req._settlement = settlement;
+  next();
+}
+
+app.post('/api/v1/groups/:code/settlements/:id/attachments', requireSettlementBeforeUpload, upload.single('evidence'), (req, res) => {
+  if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
+
+  if (!matchesUploadMagicBytes(req.file.path, req.file.mimetype)) {
+    if (isInsideUploadDir(req.file.path)) {
+      try { fs.unlinkSync(req.file.path); } catch {}
+    }
+    return res.status(400).json({ error: 'Uploaded file content does not match its declared file type' });
+  }
+
+  const id = uuidv4();
+  runOnce('INSERT INTO settlement_attachments (id, settlement_id, filename, mimetype, size, path) VALUES (?, ?, ?, ?, ?, ?)',
+    id, req.params.id, req.file.originalname, req.file.mimetype, req.file.size, req.file.path);
+  saveDb();
+  auditLog(req, 'upload', 'settlement_attachment', id, { settlement_id: req.params.id, filename: req.file.originalname });
+  res.status(201).json({ id, filename: req.file.originalname, mimetype: req.file.mimetype, size: req.file.size });
+});
+
+app.get('/api/v1/groups/:code/settlements/:id/attachments', (req, res) => {
+  const group = getOnce('SELECT * FROM groups WHERE code = ?', req.params.code);
+  if (!group) return res.status(404).json({ error: 'Group not found' });
+  const settlement = getOnce('SELECT id FROM settlements WHERE id = ? AND group_id = ?', req.params.id, group.id);
+  if (!settlement) return res.status(404).json({ error: 'Settlement not found' });
+  const attachments = allOnce(
+    'SELECT id, filename, mimetype, size, created_at FROM settlement_attachments WHERE settlement_id = ? ORDER BY created_at ASC',
+    req.params.id
+  );
+  res.json(attachments);
+});
+
+app.get('/api/v1/groups/:code/settlement-attachments/:id/file', (req, res) => {
+  const group = req.group;
+  const att = getOnce(
+    'SELECT a.* FROM settlement_attachments a JOIN settlements s ON a.settlement_id = s.id WHERE a.id = ? AND s.group_id = ?',
+    req.params.id, group.id
+  );
+  if (!att) return res.status(404).json({ error: 'Attachment not found' });
+  let filePath = att.path;
+  if (!filePath || !isInsideUploadDir(filePath) || !fs.existsSync(filePath)) {
+    const fallback = path.join(UPLOAD_DIR, path.basename(filePath || ''));
+    if (filePath && isInsideUploadDir(fallback) && fs.existsSync(fallback)) {
+      filePath = fallback;
+    } else {
+      return res.status(404).json({ error: 'File not found on disk' });
+    }
+  }
+  const safeMime = ALLOWED_UPLOAD_MIMES.has((att.mimetype || '').toLowerCase())
+    ? att.mimetype.toLowerCase()
+    : 'application/octet-stream';
+  res.type(safeMime);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+  const safeName = String(att.filename || 'evidence').replace(/["\\\r\n]/g, '_');
+  res.setHeader('Content-Disposition', `inline; filename="${safeName}"`);
+  res.sendFile(path.resolve(filePath));
+});
+
+app.delete('/api/v1/groups/:code/settlement-attachments/:id', async (req, res) => {
+  const group = req.group;
+  const auth = await requireActorOrAdmin(req, group);
+  if (!auth.ok) return res.status(401).json({ error: auth.error });
+  const att = getOnce(
+    'SELECT a.* FROM settlement_attachments a JOIN settlements s ON a.settlement_id = s.id WHERE a.id = ? AND s.group_id = ?',
+    req.params.id, group.id
+  );
+  if (!att) return res.status(404).json({ error: 'Attachment not found' });
+  if (att.path && isInsideUploadDir(att.path)) {
+    try { fs.unlinkSync(att.path); } catch {}
+  }
+  runOnce('DELETE FROM settlement_attachments WHERE id = ?', req.params.id);
+  saveDb();
+  auditLog(req, 'delete', 'settlement_attachment', req.params.id, { filename: att.filename });
+  res.json({ success: true });
 });
 
 // ==================== NOTES ROUTES ====================

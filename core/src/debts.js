@@ -40,20 +40,40 @@ export function calculateSimplifiedDebts(members, expenses, expenseSplits, settl
     else if (bal < -0.005) debtors.push({ id, amount: Math.round(Math.abs(bal) * 100) / 100 });
   });
 
-  creditors.sort((a, b) => b.amount - a.amount);
-  debtors.sort((a, b) => b.amount - a.amount);
+  creditors.sort((a, b) => b.amount - a.amount || a.id.localeCompare(b.id));
+  debtors.sort((a, b) => b.amount - a.amount || a.id.localeCompare(b.id));
 
   const transactions = [];
-  let i = 0, j = 0;
-  while (i < creditors.length && j < debtors.length) {
-    const amount = Math.round(Math.min(creditors[i].amount, debtors[j].amount) * 100) / 100;
-    if (amount > 0.01) {
-      transactions.push({ from: debtors[j].id, to: creditors[i].id, amount });
+
+  // Pass 1: exact 1-to-1 matches first for simpler, fewer-split attribution
+  const matchedCred = new Set();
+  const matchedDebt = new Set();
+  for (let d = 0; d < debtors.length; d++) {
+    for (let c = 0; c < creditors.length; c++) {
+      if (matchedCred.has(c)) continue;
+      if (Math.abs(debtors[d].amount - creditors[c].amount) < 0.005 && debtors[d].amount > 0.01) {
+        transactions.push({ from: debtors[d].id, to: creditors[c].id, amount: debtors[d].amount });
+        matchedDebt.add(d);
+        matchedCred.add(c);
+        break;
+      }
     }
-    creditors[i].amount -= amount;
-    debtors[j].amount -= amount;
-    if (creditors[i].amount < 0.01) i++;
-    if (debtors[j].amount < 0.01) j++;
+  }
+
+  const remCred = creditors.filter((_, idx) => !matchedCred.has(idx));
+  const remDebt = debtors.filter((_, idx) => !matchedDebt.has(idx));
+
+  // Pass 2: greedy matching for remaining balances
+  let i = 0, j = 0;
+  while (i < remCred.length && j < remDebt.length) {
+    const amount = Math.round(Math.min(remCred[i].amount, remDebt[j].amount) * 100) / 100;
+    if (amount > 0.01) {
+      transactions.push({ from: remDebt[j].id, to: remCred[i].id, amount });
+    }
+    remCred[i].amount = Math.round((remCred[i].amount - amount) * 100) / 100;
+    remDebt[j].amount = Math.round((remDebt[j].amount - amount) * 100) / 100;
+    if (remCred[i].amount < 0.01) i++;
+    if (remDebt[j].amount < 0.01) j++;
   }
 
   const memberMap = {};

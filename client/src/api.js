@@ -152,4 +152,24 @@ export const api = {
     return data;
   },
   deleteAttachment: (code, id) => memberRequest(code, `/groups/${code}/attachments/${id}`, { method: 'DELETE' }),
+
+  // Settlement evidence attachment APIs
+  uploadSettlementAttachment: async (code, settlementId, file) => {
+    const actor = getSelectedMember(code);
+    const headers = {};
+    if (actor && actor.id) headers['X-Member-Id'] = actor.id;
+    const formData = new FormData();
+    formData.append('evidence', file);
+    const res = await fetch(`${API_BASE}/groups/${code}/settlements/${settlementId}/attachments`, {
+      method: 'POST',
+      headers,
+      credentials: 'include',
+      body: formData,
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Upload failed');
+    return data;
+  },
+  deleteSettlementAttachment: (code, id) => memberRequest(code, `/groups/${code}/settlement-attachments/${id}`, { method: 'DELETE' }),
+  getSettlementAttachmentUrl: (code, id) => `${API_BASE}/groups/${code}/settlement-attachments/${id}/file`,
 };

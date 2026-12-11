@@ -110,6 +110,17 @@ const SCHEMA = `
   );
   CREATE INDEX IF NOT EXISTS idx_attachments_expense ON attachments(expense_id);
 
+  CREATE TABLE IF NOT EXISTS settlement_attachments (
+    id TEXT PRIMARY KEY,
+    settlement_id TEXT NOT NULL REFERENCES settlements(id) ON DELETE CASCADE,
+    filename TEXT NOT NULL,
+    mimetype TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    path TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE INDEX IF NOT EXISTS idx_settlement_attachments_settlement ON settlement_attachments(settlement_id);
+
   CREATE TABLE IF NOT EXISTS subgroups (
     id TEXT PRIMARY KEY,
     group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,

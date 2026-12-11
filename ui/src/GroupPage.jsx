@@ -409,11 +409,47 @@ function GroupPage({
     }, '🗑 Delete');
   };
 
+  const [uploadingProofId, setUploadingProofId] = useState(null);
+
   const confirmSettlement = async (id) => {
     try {
       await adapter.confirmSettlement(id);
       if (onRefresh) onRefresh();
     } catch (err) { setError(err.message); }
+  };
+
+  const handleUploadSettlementProof = async (settlementId, file) => {
+    if (!file || !adapter.uploadSettlementAttachment) return;
+    setUploadingProofId(settlementId);
+    setError('');
+    try {
+      await adapter.uploadSettlementAttachment(settlementId, file);
+      if (onRefresh) onRefresh();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setUploadingProofId(null);
+    }
+  };
+
+  const handleDeleteSettlementProof = async (attId) => {
+    if (!adapter.deleteSettlementAttachment) return;
+    setError('');
+    try {
+      await adapter.deleteSettlementAttachment(attId);
+      if (onRefresh) onRefresh();
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+
+  const unconfirmSettlement = (id) => {
+    askConfirm(t('gp.unconfirmTitle'), t('gp.unconfirmMsg'), async () => {
+      try {
+        await adapter.unconfirmSettlement(id);
+        if (onRefresh) onRefresh();
+      } catch (err) { setError(err.message); }
+    }, t('gp.unconfirmBtn'));
   };
 
   const disputeSettlement = async (id) => {
@@ -441,6 +477,7 @@ function GroupPage({
 
   const allSettled = (transactions || []).length === 0;
   const pendingSettlements = settlements?.filter(s => s.status === 'pending') || [];
+  const pendingTotal = pendingSettlements.reduce((s, x) => s + Number(x.amount || 0), 0);
 
   // ── Hero metrics (004 redesign) ──
   const actorBal = balances?.[actor.id]?.balance || 0;
@@ -449,9 +486,9 @@ function GroupPage({
   const confirmedPaid = (settlements || [])
     .filter(s => s.status === 'confirmed')
     .reduce((s, x) => s + x.amount, 0);
-  // Share of all money that ever needed to move that has moved
-  const progressPct = (confirmedPaid + outstandingTotal) > 0
-    ? confirmedPaid / (confirmedPaid + outstandingTotal)
+  // Share of all money that ever needed to move that has moved (confirmed)
+  const progressPct = (confirmedPaid + pendingTotal + outstandingTotal) > 0
+    ? confirmedPaid / (confirmedPaid + pendingTotal + outstandingTotal)
     : 1;
   const initialsOf = (name) =>
     (name || '?').trim().split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase() || '?';
@@ -973,6 +1010,51 @@ function GroupPage({
         </button>
       </section>
 
+      {/* Unified Sticky Symmetric Navigation Pill (same on desktop & mobile) */}
+      <nav className="shell-dock-sticky" aria-label="Primary navigation">
+        <div className="shell-dock-sticky-inner">
+          <button
+            type="button"
+            className={`shell-dock-tab ${tab === 'expenses' ? 'active' : ''}`}
+            onClick={() => setTab('expenses')}
+          >
+            {t('gp.dockActivity')}
+          </button>
+          <button
+            type="button"
+            className={`shell-dock-tab ${tab === 'debts' ? 'active' : ''}`}
+            onClick={() => setTab('debts')}
+          >
+            {t('gp.dockSettle')}{pendingSettlements.length > 0 ? ` (${pendingSettlements.length})` : ''}
+          </button>
+          <button
+            type="button"
+            className="shell-dock-plus shell-dock-plus-inline"
+            aria-label={t('gp.addExpense')}
+            title={t('gp.addExpense')}
+            onClick={() => { setEditingExpenseId(null); setDuplicateExpenseId(null); setShowAddExpense(true); }}
+          >
+            +
+          </button>
+          <button
+            type="button"
+            className={`shell-dock-tab ${tab === 'people' ? 'active' : ''}`}
+            onClick={() => setTab('people')}
+          >
+            {t('gp.dockPeople')}
+          </button>
+          {hasTripTab && (
+            <button
+              type="button"
+              className={`shell-dock-tab ${tab === 'trip' ? 'active' : ''}`}
+              onClick={() => setTab('trip')}
+            >
+              {t('gp.dockTrip')}
+            </button>
+          )}
+        </div>
+      </nav>
+
       {/* Slim Warm-Tinted Trip Info Strip (shown only when trip info exists) */}
       {hasTripTab && tab !== 'trip' && hasTripContent && (
         <button type="button" className="shell-trip-strip" aria-label="Group info" onClick={() => setTab('trip')}>
@@ -984,6 +1066,33 @@ function GroupPage({
           </div>
           <span style={{ fontSize: '0.76rem', fontWeight: 600, color: '#b45309', flexShrink: 0 }}>{t('gp.openArrow')}</span>
         </button>
+      )}
+
+      {pendingSettlements.length > 0 && (
+        <div
+          role="status"
+          data-testid="unconfirmed-settlements-banner"
+          style={{
+            padding: '9px 14px', margin: '0 0 12px',
+            background: 'var(--surface2)', border: '1px solid var(--border)',
+            borderRadius: 'var(--radius-sm)', display: 'flex',
+            justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap',
+          }}
+        >
+          <span style={{ fontSize: '0.8rem', color: 'var(--text-dim)', fontWeight: 500, flex: 1, minWidth: 0 }}>
+            🕒 {t('gp.unconfirmedBanner', { count: pendingSettlements.length, total: pendingTotal.toFixed(2) })}
+          </span>
+          {tab !== 'debts' && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-xs"
+              style={{ width: 'auto', flexShrink: 0 }}
+              onClick={() => setTab('debts')}
+            >
+              {t('gp.unconfirmedBannerBtn')}
+            </button>
+          )}
+        </div>
       )}
 
       {error && <div className="error" style={{ margin: '0 0 12px' }}>{error}</div>}
@@ -1592,8 +1701,8 @@ function GroupPage({
                         <>{t('gp.owesName', { from: d.from.name, to: d.to.name })}</>
                       )}
                       {pendingForPair > 0 && (
-                        <span style={{ marginLeft: 8, fontSize: '0.72rem', color: 'var(--amber)', fontWeight: 600 }}>
-                          {t('gp.pendingAmt', { amount: pendingForPair.toFixed(2) })}
+                        <span style={{ marginLeft: 8, fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 500 }}>
+                          ({t('gp.pendingAmt', { amount: pendingForPair.toFixed(2) })})
                         </span>
                       )}
                     </div>
@@ -1638,10 +1747,9 @@ function GroupPage({
                         type="button"
                         className="btn btn-secondary btn-xs"
                         style={{ width: 'auto', borderRadius: '999px' }}
-                        disabled={pendingForPair >= d.amount - 0.01}
                         onClick={() => handleQuickMarkPaid(d)}
                       >
-                        {pendingForPair >= d.amount - 0.01 ? t('gp.pending') : t('gp.markPaid')}
+                        {t('gp.markPaid')}
                       </button>
                     )}
                   </div>
@@ -1699,17 +1807,70 @@ function GroupPage({
                   )}
                   {sortedPending.length > 0 && (
                     <div className="card">
-                      <div className="card-title">{t('gp.pendingSection')}</div>
+                      <div className="card-title">
+                        🕒 {t('gp.pendingSection')} ({sortedPending.length})
+                      </div>
+                      <div style={{ fontSize: '0.78rem', color: 'var(--text-dim)', marginBottom: 10, lineHeight: 1.4 }}>
+                        {t('gp.pendingWarningNote')}
+                      </div>
                       {sortedPending.map(s => {
                         const fromName = s.from_name || members?.find(m => m.id === (s.from_id || s.fromId))?.name || '?';
                         const toName = s.to_name || members?.find(m => m.id === (s.to_id || s.toId))?.name || '?';
+                        const atts = s.attachments || [];
                         return (
-                          <div key={s.id} className="settlement-item">
-                            <div>
-                              <div style={{ fontWeight: 600, fontSize: '0.9rem' }}>{t('gp.paidSentence', { from: fromName, to: toName })}</div>
+                          <div key={s.id} className="settlement-item" style={{ flexWrap: 'wrap', gap: 8 }}>
+                            <div style={{ flex: 1, minWidth: 160 }}>
+                              <div style={{ fontWeight: 600, fontSize: '0.9rem', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                <span>{t('gp.paidSentence', { from: fromName, to: toName })}</span>
+                                <span style={{ fontSize: '0.68rem', padding: '1px 7px', borderRadius: '999px', background: 'var(--surface2)', color: 'var(--text-dim)', border: '1px solid var(--border)', fontWeight: 500 }}>
+                                  {t('gp.unconfirmedBadge')}
+                                </span>
+                              </div>
                               <div style={{ fontSize: '0.82rem', color: 'var(--text-dim)' }}>${s.amount.toFixed(2)}</div>
+                              {atts.length > 0 && (
+                                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
+                                  {atts.map(a => (
+                                    <span key={a.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: '0.72rem', background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: '999px', padding: '2px 8px' }}>
+                                      <a
+                                        href={adapter.getSettlementAttachmentUrl ? adapter.getSettlementAttachmentUrl(a.id) : '#'}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        style={{ color: 'var(--accent)', textDecoration: 'none', maxWidth: 140, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                                      >
+                                        📎 {a.filename}
+                                      </a>
+                                      {adapter.deleteSettlementAttachment && (
+                                        <button
+                                          type="button"
+                                          onClick={() => handleDeleteSettlementProof(a.id)}
+                                          title={t('gp.deleteProof')}
+                                          style={{ border: 'none', background: 'none', color: 'var(--text-muted)', cursor: 'pointer', padding: 0, fontSize: '0.75rem', lineHeight: 1 }}
+                                        >
+                                          ×
+                                        </button>
+                                      )}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
                             </div>
-                            <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
+                            <div style={{ display: 'flex', gap: 4, flexShrink: 0, alignItems: 'center', flexWrap: 'wrap' }}>
+                              {adapter.uploadSettlementAttachment && (
+                                <label className="btn btn-secondary btn-xs" style={{ width: 'auto', cursor: 'pointer', margin: 0 }}>
+                                  📎 {uploadingProofId === s.id ? t('gp.uploadingProof') : t('gp.uploadProof')}
+                                  <input
+                                    type="file"
+                                    accept="image/*,.pdf"
+                                    style={{ display: 'none' }}
+                                    disabled={uploadingProofId === s.id}
+                                    onChange={e => {
+                                      const f = e.target.files?.[0];
+                                      e.target.value = '';
+                                      if (f) handleUploadSettlementProof(s.id, f);
+                                    }}
+                                  />
+                                </label>
+                              )}
                               {adapter.confirmSettlement && (
                                 <>
                                   <button className="btn btn-primary btn-xs" onClick={() => confirmSettlement(s.id)} title="Confirm">✓</button>
@@ -1725,32 +1886,77 @@ function GroupPage({
                       })}
                     </div>
                   )}
-                  {(() => {
-                    const confirmedList = settlements?.filter(s => s.status === 'confirmed') || [];
-                    if (confirmedList.length === 0) return null;
-                    return (
-                      <div className="card">
-                        <div className="card-title" style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }} onClick={() => setShowConfirmed(v => !v)}>
-                          <span>{t('gp.confirmedCount', { count: confirmedList.length })} {showConfirmed ? '▾' : '▸'}</span>
-                        </div>
-                        {showConfirmed && confirmedList.map(s => {
-                          const fromName = s.from_name || members?.find(m => m.id === (s.from_id || s.fromId))?.name || '?';
-                          const toName = s.to_name || members?.find(m => m.id === (s.to_id || s.toId))?.name || '?';
-                          return (
-                            <div key={s.id} className="settlement-item">
-                              <div>
-                                <div style={{ fontWeight: 600, fontSize: '0.9rem' }}>{fromName} → {toName}</div>
-                                <div style={{ fontSize: '0.82rem', color: 'var(--text-dim)' }}>${s.amount.toFixed(2)}</div>
-                              </div>
-                              <span className="settlement-status confirmed">✓</span>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    );
-                  })()}
                 </>
               )}
+              {(() => {
+                const confirmedList = settlements?.filter(s => s.status === 'confirmed') || [];
+                if (confirmedList.length === 0) return null;
+                return (
+                  <div className="card">
+                    <div className="card-title" style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }} onClick={() => setShowConfirmed(v => !v)}>
+                      <span>{t('gp.confirmedCount', { count: confirmedList.length })} {showConfirmed ? '▾' : '▸'}</span>
+                    </div>
+                    {showConfirmed && confirmedList.map(s => {
+                      const fromName = s.from_name || members?.find(m => m.id === (s.from_id || s.fromId))?.name || '?';
+                      const toName = s.to_name || members?.find(m => m.id === (s.to_id || s.toId))?.name || '?';
+                      const atts = s.attachments || [];
+                      return (
+                        <div key={s.id} className="settlement-item" style={{ flexWrap: 'wrap', gap: 8 }}>
+                          <div style={{ flex: 1, minWidth: 160 }}>
+                            <div style={{ fontWeight: 600, fontSize: '0.9rem' }}>{fromName} → {toName}</div>
+                            <div style={{ fontSize: '0.82rem', color: 'var(--text-dim)' }}>${s.amount.toFixed(2)}</div>
+                            {atts.length > 0 && (
+                              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
+                                {atts.map(a => (
+                                  <a
+                                    key={a.id}
+                                    href={adapter.getSettlementAttachmentUrl ? adapter.getSettlementAttachmentUrl(a.id) : '#'}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    style={{ fontSize: '0.72rem', background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: '999px', padding: '2px 8px', color: 'var(--accent)', textDecoration: 'none', maxWidth: 150, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                                  >
+                                    📎 {a.filename}
+                                  </a>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0, flexWrap: 'wrap' }}>
+                            {adapter.uploadSettlementAttachment && (
+                              <label className="btn btn-secondary btn-xs" style={{ width: 'auto', cursor: 'pointer', margin: 0 }}>
+                                📎 {uploadingProofId === s.id ? t('gp.uploadingProof') : t('gp.uploadProof')}
+                                <input
+                                  type="file"
+                                  accept="image/*,.pdf"
+                                  style={{ display: 'none' }}
+                                  disabled={uploadingProofId === s.id}
+                                  onChange={e => {
+                                    const f = e.target.files?.[0];
+                                    e.target.value = '';
+                                    if (f) handleUploadSettlementProof(s.id, f);
+                                  }}
+                                />
+                              </label>
+                            )}
+                            <span className="settlement-status confirmed">✓</span>
+                            {adapter.unconfirmSettlement && (
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-xs"
+                                style={{ width: 'auto' }}
+                                onClick={() => unconfirmSettlement(s.id)}
+                                title={t('gp.unconfirmTitle')}
+                              >
+                                {t('gp.unconfirmBtn')}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
             </>
           </div>
           );
@@ -2045,51 +2251,6 @@ function GroupPage({
               }}
             />
           )}
-
-          {/* Persistent Bottom Navigation Dock */}
-          <nav className="shell-dock" aria-label="Primary navigation">
-            <div className="shell-dock-inner">
-              <button
-                type="button"
-                className={`shell-dock-tab ${tab === 'expenses' ? 'active' : ''}`}
-                onClick={() => setTab('expenses')}
-              >
-                {t('gp.dockActivity')}
-              </button>
-              <button
-                type="button"
-                className={`shell-dock-tab ${tab === 'debts' ? 'active' : ''}`}
-                onClick={() => setTab('debts')}
-              >
-                {t('gp.dockSettle')}{pendingSettlements.length > 0 ? ` (${pendingSettlements.length})` : ''}
-              </button>
-              <button
-                type="button"
-                className="shell-dock-plus"
-                aria-label="Add expense"
-                title="Add expense"
-                onClick={() => { setEditingExpenseId(null); setDuplicateExpenseId(null); setShowAddExpense(true); }}
-              >
-                +
-              </button>
-              <button
-                type="button"
-                className={`shell-dock-tab ${tab === 'people' ? 'active' : ''}`}
-                onClick={() => setTab('people')}
-              >
-                {t('gp.dockPeople')}
-              </button>
-              {hasTripTab && (
-                <button
-                  type="button"
-                  className={`shell-dock-tab ${tab === 'trip' ? 'active' : ''}`}
-                  onClick={() => setTab('trip')}
-                >
-                  {t('gp.dockTrip')}
-                </button>
-              )}
-            </div>
-          </nav>
 
       {confirmDialog && (
         <ConfirmDialog
