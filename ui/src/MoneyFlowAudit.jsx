@@ -88,7 +88,6 @@ export default function MoneyFlowAudit({
 
     const confirmed = normSettlements.filter(s => s.status === 'confirmed');
     const pending = normSettlements.filter(s => s.status === 'pending');
-    const disputed = normSettlements.filter(s => s.status === 'disputed');
     const activeSettlements = [...confirmed, ...pending];
 
     const pre = calculateSimplifiedDebts(members, normExpenses, flatSplits, []);
@@ -105,7 +104,6 @@ export default function MoneyFlowAudit({
         share: 0,
         sentActive: 0,
         recvActive: 0,
-        disputedCount: 0,
         preNet: pre.balances[m.id]?.balance || 0,
         postNet: post.balances[m.id]?.balance || 0,
         expensesPaid: [],
@@ -146,15 +144,14 @@ export default function MoneyFlowAudit({
       });
     });
 
-    normSettlements.forEach(s => {
-      if (stats[s.from_id]) stats[s.from_id].settlements.push({ ...s, dir: 'out' });
-      if (stats[s.to_id]) stats[s.to_id].settlements.push({ ...s, dir: 'in' });
-      if (s.status === 'confirmed' || s.status === 'pending') {
-        if (stats[s.from_id]) stats[s.from_id].sentActive += s.amount;
-        if (stats[s.to_id]) stats[s.to_id].recvActive += s.amount;
-      } else if (s.status === 'disputed') {
-        if (stats[s.from_id]) stats[s.from_id].disputedCount += 1;
-        if (stats[s.to_id]) stats[s.to_id].disputedCount += 1;
+    activeSettlements.forEach(s => {
+      if (stats[s.from_id]) {
+        stats[s.from_id].settlements.push({ ...s, dir: 'out' });
+        stats[s.from_id].sentActive += s.amount;
+      }
+      if (stats[s.to_id]) {
+        stats[s.to_id].settlements.push({ ...s, dir: 'in' });
+        stats[s.to_id].recvActive += s.amount;
       }
     });
 
@@ -182,7 +179,6 @@ export default function MoneyFlowAudit({
       rawPairwise,
       confirmed,
       pending,
-      disputed,
       openTx,
       preTx,
       maxPreAbs,
@@ -195,11 +191,9 @@ export default function MoneyFlowAudit({
       computed.confirmed.forEach(s => out.push({ from: s.from_id, to: s.to_id, amount: s.amount, kind: 'confirmed', raw: s }));
       computed.pending.forEach(s => out.push({ from: s.from_id, to: s.to_id, amount: s.amount, kind: 'pending', raw: s }));
       computed.openTx.forEach(tx => out.push({ from: tx.from, to: tx.to, amount: tx.amount, kind: 'owed', raw: tx }));
-      computed.disputed.forEach(s => out.push({ from: s.from_id, to: s.to_id, amount: s.amount, kind: 'disputed', raw: s }));
     } else if (mode === 'remaining') {
       computed.pending.forEach(s => out.push({ from: s.from_id, to: s.to_id, amount: s.amount, kind: 'pending', raw: s }));
       computed.openTx.forEach(tx => out.push({ from: tx.from, to: tx.to, amount: tx.amount, kind: 'owed', raw: tx }));
-      computed.disputed.forEach(s => out.push({ from: s.from_id, to: s.to_id, amount: s.amount, kind: 'disputed', raw: s }));
     } else {
       computed.preTx.forEach(tx => out.push({ from: tx.from, to: tx.to, amount: tx.amount, kind: 'planned', raw: tx }));
     }
@@ -362,12 +356,6 @@ export default function MoneyFlowAudit({
             <span className="mfa-legend-item">
               <span className="mfa-swatch" style={{ background: 'var(--red)' }} />
               {t('gp.flowLegendOwed', { count: computed.openTx.length })}
-            </span>
-          )}
-          {(mode === 'audit' || mode === 'remaining') && computed.disputed.length > 0 && (
-            <span className="mfa-legend-item">
-              <span className="mfa-swatch-dashed" style={{ borderColor: '#d97706' }} />
-              {t('gp.flowLegendDisputed', { count: computed.disputed.length })}
             </span>
           )}
           {mode === 'pre' && (
