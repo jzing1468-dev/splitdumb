@@ -3597,3 +3597,283 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
   padding: 6px 12px;
   font-weight: 600;
 }
+
+/* ── Money Flow & Audit (#1 Bipartite + #4 Breakdown) ── */
+.mfa-root {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.mfa-card {
+  padding: 14px;
+}
+.mfa-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.mfa-sub {
+  font-size: 0.78rem;
+  color: var(--text-dim);
+}
+.mfa-seg {
+  display: inline-flex;
+  background: var(--surface2);
+  padding: 3px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  flex-wrap: wrap;
+  gap: 2px;
+}
+.mfa-seg button {
+  border: none;
+  background: transparent;
+  padding: 5px 10px;
+  border-radius: 7px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+.mfa-seg button.active {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-sm);
+}
+.mfa-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  font-size: 0.74rem;
+  color: var(--text-dim);
+  padding: 7px 10px;
+  background: var(--surface2);
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  margin-bottom: 10px;
+}
+.mfa-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.mfa-legend-hint {
+  margin-left: auto;
+  color: var(--text-muted);
+  font-size: 0.72rem;
+}
+.mfa-swatch {
+  width: 16px;
+  height: 4px;
+  border-radius: 2px;
+  display: inline-block;
+}
+.mfa-swatch-dashed {
+  width: 16px;
+  height: 0;
+  border-top: 2.5px dashed var(--amber);
+  display: inline-block;
+}
+.mfa-svg-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+.mfa-node,
+.mfa-link {
+  cursor: pointer;
+  transition: opacity 0.15s ease, stroke-opacity 0.15s ease;
+}
+.mfa-inspector {
+  padding: 14px;
+  border-color: var(--border-strong);
+}
+.mfa-inspector-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.mfa-inspector-title {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+.mfa-avatar {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  color: #fff;
+  font-size: 0.72rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.mfa-div-wrap {
+  margin-bottom: 10px;
+}
+.mfa-div-labels {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.74rem;
+  color: var(--text-dim);
+  margin-bottom: 5px;
+  font-variant-numeric: tabular-nums;
+}
+.mfa-div-track {
+  position: relative;
+  height: 20px;
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.mfa-div-zero {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1.5px;
+  background: var(--border-strong);
+  z-index: 2;
+}
+.mfa-div-ghost {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  border-radius: 3px;
+  opacity: 0.25;
+}
+.mfa-div-solid {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  border-radius: 3px;
+}
+.mfa-wf-eq {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.mfa-wf-step {
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 5px 8px;
+  display: inline-flex;
+  flex-direction: column;
+  min-width: 72px;
+}
+.mfa-wf-step span {
+  font-size: 0.66rem;
+  color: var(--text-dim);
+}
+.mfa-wf-step strong {
+  font-size: 0.82rem;
+}
+.mfa-wf-step-final {
+  border-color: var(--border-strong);
+}
+.mfa-wf-op {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+.mfa-detail-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.mfa-audit-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+.mfa-audit-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  font-size: 0.8rem;
+}
+.mfa-audit-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.mfa-audit-title {
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mfa-audit-sub {
+  font-size: 0.72rem;
+  color: var(--text-dim);
+}
+.mfa-audit-amt {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.mfa-warn {
+  color: var(--amber);
+}
+.mfa-empty-row {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  padding: 10px 4px;
+}
+.mfa-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+.mfa-badge-confirmed {
+  background: var(--green-dim);
+  color: var(--green);
+}
+.mfa-badge-owed {
+  background: var(--red-dim);
+  color: var(--red);
+}
+.mfa-badge-pending,
+.mfa-badge-disputed {
+  background: var(--amber-dim);
+  color: var(--amber);
+}
+.mfa-badge-planned {
+  background: var(--primary-dim);
+  color: var(--primary);
+}
+.mfa-edge-why {
+  font-size: 0.8rem;
+  color: var(--text-dim);
+  margin-bottom: 8px;
+  line-height: 1.45;
+}
+.mfa-edge-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}

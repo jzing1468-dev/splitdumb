@@ -6,6 +6,7 @@ import IdentityPicker from './IdentityPicker';
 import ProfileEdit from './ProfileEdit';
 import ConfirmDialog from './ConfirmDialog';
 import GroupInfoSheet from './GroupInfoSheet';
+import MoneyFlowAudit from './MoneyFlowAudit';
 import { copyText } from './clipboard';
 import { useI18n } from './i18n';
 
@@ -61,6 +62,7 @@ function GroupPage({
   const { lang, setLang, t } = useI18n();
   const [tab, setTab] = useState('expenses');
   const [activitySub, setActivitySub] = useState('list'); // 'list' | 'summary' | 'history'
+  const [settleSub, setSettleSub] = useState('list'); // 'list' | 'flow'
   const [theme, setTheme] = useState(() => {
     try { return localStorage.getItem('splitdumb_theme') === 'dark' ? 'dark' : 'light'; }
     catch { return 'light'; }
@@ -1769,6 +1771,38 @@ function GroupPage({
 
             return (
             <div className="tab-panel" key="debts-panel">
+              {/* Compact Sub-View Toggle (List | Flow & Audit) */}
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <button
+                    type="button"
+                    className={`btn btn-xs ${settleSub === 'list' ? 'btn-primary' : 'btn-secondary'}`}
+                    style={{ width: 'auto', borderRadius: '999px' }}
+                    onClick={() => setSettleSub('list')}
+                  >
+                    {t('gp.tabSettleList')}
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn btn-xs ${settleSub === 'flow' ? 'btn-primary' : 'btn-secondary'}`}
+                    style={{ width: 'auto', borderRadius: '999px' }}
+                    onClick={() => setSettleSub('flow')}
+                  >
+                    {t('gp.tabSettleFlow')}
+                  </button>
+                </div>
+              </div>
+
+              {settleSub === 'flow' ? (
+                <MoneyFlowAudit
+                  members={members}
+                  expenses={expenses}
+                  settlements={settlements}
+                  transactions={transactions}
+                  actor={actor}
+                  coveredByHead={coveredByHead}
+                />
+              ) : (
             <>
               {allSettled && pendingSettlements.length === 0 ? (
                 <div className="all-settled">
@@ -1957,6 +1991,7 @@ function GroupPage({
                 );
               })()}
             </>
+              )}
           </div>
           );
           })()}
