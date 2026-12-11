@@ -1419,9 +1419,9 @@ function GroupPage({
             )}
           </form>
 
-          {/* Compact Sub-View Toggle (Expenses | Summary | History) */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
-            <div className="sub-seg" role="tablist">
+          {/* Sub-View Tabs (Expenses | Summary | History) */}
+          <div className="sub-tabs-row">
+            <div className="sub-tabs" role="tablist" aria-label="Activity views">
               <button
                 type="button"
                 role="tab"
@@ -2046,9 +2046,9 @@ function GroupPage({
 
             return (
             <div className="tab-panel" key="debts-panel">
-              {/* Compact Sub-View Toggle (List | Flow & Audit) */}
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
-                <div className="sub-seg" role="tablist">
+              {/* Sub-View Tabs (List | Flow & Audit) */}
+              <div className="sub-tabs-row">
+                <div className="sub-tabs" role="tablist" aria-label="Settle views">
                   <button
                     type="button"
                     role="tab"
