@@ -114,6 +114,7 @@ function GroupPage({
   const [savingGroupName, setSavingGroupName] = useState(false);
   // Styled replacement for native confirm(): { title, message, confirmLabel, action }
   const [confirmDialog, setConfirmDialog] = useState(null);
+  const [uploadingProofId, setUploadingProofId] = useState(null);
   const askConfirm = (title, message, action, confirmLabel = 'Confirm') =>
     setConfirmDialog({ title, message, action, confirmLabel });
 
@@ -408,8 +409,6 @@ function GroupPage({
       } catch (err) { setError(err.message); }
     }, '🗑 Delete');
   };
-
-  const [uploadingProofId, setUploadingProofId] = useState(null);
 
   const confirmSettlement = async (id) => {
     try {
