@@ -67,7 +67,7 @@ function Group() {
     const requests = refreshRequests.current;
     const requestId = ++requests.audit;
     try {
-      const data = await api.getAuditLog(code, 50);
+      const data = await api.getAuditLog(code, 200);
       if (requestId === requests.audit) setAuditLog(data);
     } catch (err) {
       if (requestId === requests.audit) console.warn('Failed to load audit log:', err?.message || err);

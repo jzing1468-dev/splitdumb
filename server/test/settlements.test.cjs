@@ -74,21 +74,35 @@ test('Case 13: Red Rocks scenario — pending settlements reserve creditor balan
     },
   });
 
-  // Mei records pending $386.91 -> Han
-  const sMei = await apiReq(baseUrl, 'POST', `/api/v1/groups/${code}/settlements`, {
+  // Under affinity-guided matching, Mei owes Han $208.01 (and Juan $178.90), Alex owes Han $215.02, Yiru owes Han $49.59
+  // Overpaying Han beyond Mei's $208.01 obligation is rejected
+  const meiOverpay = await apiReq(baseUrl, 'POST', `/api/v1/groups/${code}/settlements`, {
     cookie: adminCookie, headers: { 'x-member-id': m.Mei.id },
     body: { from_id: m.Mei.id, to_id: m.Han.id, amount: 386.91 },
   });
+  assert.equal(meiOverpay.status, 400);
+
+  // Mei records pending $208.01 -> Han; Alex records pending $215.02 -> Han
+  const sMei = await apiReq(baseUrl, 'POST', `/api/v1/groups/${code}/settlements`, {
+    cookie: adminCookie, headers: { 'x-member-id': m.Mei.id },
+    body: { from_id: m.Mei.id, to_id: m.Han.id, amount: 208.01 },
+  });
   assert.equal(sMei.status, 201);
+
+  const sAlex = await apiReq(baseUrl, 'POST', `/api/v1/groups/${code}/settlements`, {
+    cookie: adminCookie, headers: { 'x-member-id': m.Alex.id },
+    body: { from_id: m.Alex.id, to_id: m.Han.id, amount: 215.02 },
+  });
+  assert.equal(sAlex.status, 201);
 
   const mid = await apiReq(baseUrl, 'GET', `/api/v1/groups/${code}`, { cookie: adminCookie });
   assertGroupConserved(mid.json, 'Red Rocks mid');
-  assert.equal(mid.json.balances[m.Han.id].balance, 85.71);
+  assert.equal(mid.json.balances[m.Han.id].balance, 49.59);
 
-  // Overpayment attempt by Alex to Han ($215.02 > remaining $36.12) is rejected
+  // Overpayment attempt by Yiru to Han ($100 > remaining $49.59) is rejected
   const overpay = await apiReq(baseUrl, 'POST', `/api/v1/groups/${code}/settlements`, {
-    cookie: adminCookie, headers: { 'x-member-id': m.Alex.id },
-    body: { from_id: m.Alex.id, to_id: m.Han.id, amount: 215.02 },
+    cookie: adminCookie, headers: { 'x-member-id': m.Yiru.id },
+    body: { from_id: m.Yiru.id, to_id: m.Han.id, amount: 100 },
   });
   assert.equal(overpay.status, 400);
 });
@@ -246,8 +260,8 @@ test('Case 17: reversible confirmation — Undo moves confirmed back to pending,
   assert.equal(after.json.balances[m.Alice.id].balance, 40);
 });
 
-test('Case 18: disputing a pending settlement immediately restores debt', async () => {
-  const { code, members: m } = await createGroupWithMembers('Dispute Restores', ['Alice', 'Bob']);
+test('Case 18: disputing a pending settlement keeps balance reserved (prevents double-pay); confirming causes zero shift, cancelling restores debt', async () => {
+  const { code, members: m } = await createGroupWithMembers('Dispute Reserved', ['Alice', 'Bob']);
   await apiReq(baseUrl, 'POST', `/api/v1/groups/${code}/expenses`, {
     cookie: adminCookie, headers: { 'x-member-id': m.Alice.id },
     body: {
@@ -262,14 +276,31 @@ test('Case 18: disputing a pending settlement immediately restores debt', async 
   const mid = await apiReq(baseUrl, 'GET', `/api/v1/groups/${code}`, { cookie: adminCookie });
   assert.equal(mid.json.balances[m.Bob.id].balance, 0);
 
+  // Dispute: balance stays reserved (0), preventing double-routing while parties check
   const disp = await apiReq(baseUrl, 'PATCH', `/api/v1/groups/${code}/settlements/${s.json.id}`, {
     cookie: adminCookie, headers: { 'x-member-id': m.Alice.id }, body: { status: 'disputed' },
   });
   assert.equal(disp.status, 200);
+  assert.equal(disp.json.status, 'disputed');
 
-  const after = await apiReq(baseUrl, 'GET', `/api/v1/groups/${code}`, { cookie: adminCookie });
-  assert.equal(after.json.balances[m.Bob.id].balance, -60);
-  assert.equal(after.json.balances[m.Alice.id].balance, 60);
+  const whileDisputed = await apiReq(baseUrl, 'GET', `/api/v1/groups/${code}`, { cookie: adminCookie });
+  assert.equal(whileDisputed.json.balances[m.Bob.id].balance, 0);
+  assert.equal(whileDisputed.json.balances[m.Alice.id].balance, 0);
+  assert.equal(whileDisputed.json.simplifiedDebts.length, 0);
+
+  // Member removal is still blocked while balance relies on a disputed settlement
+  const delMember = await apiReq(baseUrl, 'DELETE', `/api/v1/groups/${code}/members/${m.Bob.id}`, { cookie: adminCookie });
+  assert.equal(delMember.status, 400);
+
+  // Resolving dispute via Cancel (DELETE) restores the $60 debt cleanly
+  const cancel = await apiReq(baseUrl, 'DELETE', `/api/v1/groups/${code}/settlements/${s.json.id}`, {
+    cookie: adminCookie, headers: { 'x-member-id': m.Alice.id },
+  });
+  assert.equal(cancel.status, 200);
+
+  const afterCancel = await apiReq(baseUrl, 'GET', `/api/v1/groups/${code}`, { cookie: adminCookie });
+  assert.equal(afterCancel.json.balances[m.Bob.id].balance, -60);
+  assert.equal(afterCancel.json.balances[m.Alice.id].balance, 60);
 });
 
 test('Case 19: deleting an expense AFTER settlement turns overpaid debtor into creditor with exact refund', async () => {

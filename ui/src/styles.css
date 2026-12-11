@@ -157,19 +157,54 @@ h1, h2, h3 {
   color: var(--text);
 }
 
-.btn-sm {
-  padding: 7px 14px;
-  font-size: 0.82rem;
+.btn.btn-sm {
+  padding: 6px 12px;
+  font-size: 0.8rem;
+  line-height: 1.3;
+  gap: 6px;
   width: auto;
   border-radius: var(--radius-xs);
 }
 
-.btn-xs {
+.btn.btn-xs {
   padding: 4px 10px;
-  font-size: 0.72rem;
+  font-size: 0.74rem;
+  line-height: 1.25;
+  gap: 4px;
   width: auto;
   border-radius: var(--radius-xs);
   font-weight: 500;
+}
+
+.sub-seg {
+  display: inline-flex;
+  align-items: center;
+  background: var(--surface2);
+  padding: 2px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  flex-wrap: wrap;
+  gap: 2px;
+}
+.sub-seg button {
+  border: none;
+  background: transparent;
+  padding: 4px 10px;
+  border-radius: 7px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--text-dim);
+  cursor: pointer;
+  transition: background var(--transition), color var(--transition), box-shadow var(--transition);
+}
+.sub-seg button:hover {
+  color: var(--text);
+}
+.sub-seg button.active {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-sm);
 }
 
 .btn-icon {

@@ -442,8 +442,9 @@ function generateUniqueCode() {
 
 /**
  * Server wrapper: gather data from DB, then call core's pure calculateSimplifiedDebts.
- * By default includes both 'confirmed' and 'pending' settlements so unconfirmed
- * payments reserve the creditor's balance and prevent double-routing / overpayments.
+ * By default includes 'confirmed', 'pending', and 'disputed' settlements so any recorded
+ * payment reserves the creditor's balance and prevents double-routing / overpayments until
+ * it is explicitly cancelled/deleted.
  * Pass { includePending: false } when confirmed-only balances are required (e.g. member removal).
  */
 function calculateSimplifiedDebtsFromDb(groupId, { includePending = true } = {}) {
@@ -454,7 +455,7 @@ function calculateSimplifiedDebtsFromDb(groupId, { includePending = true } = {})
   ).all(groupId);
   const settlements = prepare(
     includePending
-      ? "SELECT from_id, to_id, amount FROM settlements WHERE group_id = ? AND status IN ('confirmed', 'pending')"
+      ? "SELECT from_id, to_id, amount FROM settlements WHERE group_id = ? AND status IN ('confirmed', 'pending', 'disputed')"
       : "SELECT from_id, to_id, amount FROM settlements WHERE group_id = ? AND status = 'confirmed'"
   ).all(groupId);
   return calculateSimplifiedDebts(members, expenses, allSplits, settlements);
@@ -1463,7 +1464,16 @@ app.patch('/api/v1/groups/:code/expenses/:id', async (req, res) => {
       }
     }
     saveDb();
-    auditLog(req, 'update', 'expense', expense.id, req.body);
+    const prevPayerName = prepare('SELECT name FROM members WHERE id = ?').get(expense.payer_id)?.name || null;
+    const nextPayerId = req.body.payer_id || expense.payer_id;
+    const nextPayerName = prepare('SELECT name FROM members WHERE id = ?').get(nextPayerId)?.name || prevPayerName;
+    auditLog(req, 'update', 'expense', expense.id, {
+      ...req.body,
+      payer: nextPayerName,
+      prev_description: expense.description,
+      prev_amount: expense.amount,
+      prev_payer: prevPayerName,
+    });
   } catch (err) {
     console.error(err);
     return res.status(500).json({ error: 'Failed to update expense' });
@@ -1661,7 +1671,7 @@ app.delete('/api/v1/groups/:code/settlements/:id', async (req, res) => {
   saveDb();
   const fromName = getOnce('SELECT name FROM members WHERE id = ?', settlement.from_id)?.name || '?';
   const toName = getOnce('SELECT name FROM members WHERE id = ?', settlement.to_id)?.name || '?';
-  auditLog(req, 'delete', 'settlement', req.params.id, { from: fromName, to: toName, amount: settlement.amount });
+  auditLog(req, 'delete', 'settlement', req.params.id, { from: fromName, to: toName, amount: settlement.amount, previous_status: settlement.status });
   res.json({ ok: true });
 });
 
@@ -1683,7 +1693,7 @@ app.patch('/api/v1/groups/:code/settlements/:id', async (req, res) => {
   const fromName = prepare('SELECT name FROM members WHERE id = ?').get(settlement.from_id)?.name || '?';
   const toName = prepare('SELECT name FROM members WHERE id = ?').get(settlement.to_id)?.name || '?';
   const auditAction = status === 'pending' && settlement.status === 'confirmed' ? 'unconfirmed' : status;
-  auditLog(req, auditAction, 'settlement', req.params.id, { from: fromName, to: toName, amount: settlement.amount });
+  auditLog(req, auditAction, 'settlement', req.params.id, { from: fromName, to: toName, amount: settlement.amount, previous_status: settlement.status, status });
   const updated = prepare(
     'SELECT s.*, m1.name as from_name, m2.name as to_name FROM settlements s JOIN members m1 ON s.from_id = m1.id JOIN members m2 ON s.to_id = m2.id WHERE s.id = ?'
   ).get(req.params.id);

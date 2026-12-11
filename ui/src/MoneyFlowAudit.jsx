@@ -88,7 +88,8 @@ export default function MoneyFlowAudit({
 
     const confirmed = normSettlements.filter(s => s.status === 'confirmed');
     const pending = normSettlements.filter(s => s.status === 'pending');
-    const activeSettlements = [...confirmed, ...pending];
+    const disputed = normSettlements.filter(s => s.status === 'disputed');
+    const activeSettlements = [...confirmed, ...pending, ...disputed];
 
     const pre = calculateSimplifiedDebts(members, normExpenses, flatSplits, []);
     const post = calculateSimplifiedDebts(members, normExpenses, flatSplits, activeSettlements);
@@ -179,6 +180,7 @@ export default function MoneyFlowAudit({
       rawPairwise,
       confirmed,
       pending,
+      disputed,
       openTx,
       preTx,
       maxPreAbs,
@@ -190,9 +192,11 @@ export default function MoneyFlowAudit({
     if (mode === 'audit') {
       computed.confirmed.forEach(s => out.push({ from: s.from_id, to: s.to_id, amount: s.amount, kind: 'confirmed', raw: s }));
       computed.pending.forEach(s => out.push({ from: s.from_id, to: s.to_id, amount: s.amount, kind: 'pending', raw: s }));
+      computed.disputed.forEach(s => out.push({ from: s.from_id, to: s.to_id, amount: s.amount, kind: 'disputed', raw: s }));
       computed.openTx.forEach(tx => out.push({ from: tx.from, to: tx.to, amount: tx.amount, kind: 'owed', raw: tx }));
     } else if (mode === 'remaining') {
       computed.pending.forEach(s => out.push({ from: s.from_id, to: s.to_id, amount: s.amount, kind: 'pending', raw: s }));
+      computed.disputed.forEach(s => out.push({ from: s.from_id, to: s.to_id, amount: s.amount, kind: 'disputed', raw: s }));
       computed.openTx.forEach(tx => out.push({ from: tx.from, to: tx.to, amount: tx.amount, kind: 'owed', raw: tx }));
     } else {
       computed.preTx.forEach(tx => out.push({ from: tx.from, to: tx.to, amount: tx.amount, kind: 'planned', raw: tx }));
@@ -212,7 +216,7 @@ export default function MoneyFlowAudit({
     const leftTotals = {};
     const rightTotals = {};
     links.forEach(l => {
-      const w = l.kind === 'disputed' ? l.amount * 0.35 : l.amount;
+      const w = l.amount;
       leftTotals[l.from] = (leftTotals[l.from] || 0) + w;
       rightTotals[l.to] = (rightTotals[l.to] || 0) + w;
     });
@@ -258,7 +262,7 @@ export default function MoneyFlowAudit({
     const renderedLinks = sortedLinks.map(l => {
       const ln = L.map[l.from];
       const rn = R.map[l.to];
-      const w = l.kind === 'disputed' ? l.amount * 0.35 : l.amount;
+      const w = l.amount;
       const lh = Math.max(3, (w / leftTotals[l.from]) * ln.h);
       const rh = Math.max(3, (w / rightTotals[l.to]) * rn.h);
       const y0 = ln.cursor + lh / 2;
@@ -350,6 +354,12 @@ export default function MoneyFlowAudit({
             <span className="mfa-legend-item">
               <span className="mfa-swatch-dashed" style={{ borderColor: 'var(--amber)' }} />
               {t('gp.flowLegendPending', { count: computed.pending.length })}
+            </span>
+          )}
+          {(mode === 'audit' || mode === 'remaining') && computed.disputed.length > 0 && (
+            <span className="mfa-legend-item">
+              <span className="mfa-swatch-dashed" style={{ borderColor: '#d97706' }} />
+              {t('gp.flowLegendDisputed', { count: computed.disputed.length })}
             </span>
           )}
           {(mode === 'audit' || mode === 'remaining') && computed.openTx.length > 0 && (
@@ -611,27 +621,30 @@ export default function MoneyFlowAudit({
             </div>
 
             {/* Detail Sub-tabs */}
-            <div className="mfa-detail-tabs">
+            <div className="sub-seg" role="tablist" style={{ marginBottom: 10 }}>
               <button
                 type="button"
-                className={`btn btn-xs ${detailTab === 'settlements' ? 'btn-primary' : 'btn-secondary'}`}
-                style={{ width: 'auto', borderRadius: '999px' }}
+                role="tab"
+                aria-selected={detailTab === 'settlements'}
+                className={detailTab === 'settlements' ? 'active' : ''}
                 onClick={() => setDetailTab('settlements')}
               >
                 {t('gp.flowTabSettlements', { count: st.settlements.length })}
               </button>
               <button
                 type="button"
-                className={`btn btn-xs ${detailTab === 'paid' ? 'btn-primary' : 'btn-secondary'}`}
-                style={{ width: 'auto', borderRadius: '999px' }}
+                role="tab"
+                aria-selected={detailTab === 'paid'}
+                className={detailTab === 'paid' ? 'active' : ''}
                 onClick={() => setDetailTab('paid')}
               >
                 {t('gp.flowTabPaid', { count: st.expensesPaid.length })}
               </button>
               <button
                 type="button"
-                className={`btn btn-xs ${detailTab === 'shared' ? 'btn-primary' : 'btn-secondary'}`}
-                style={{ width: 'auto', borderRadius: '999px' }}
+                role="tab"
+                aria-selected={detailTab === 'shared'}
+                className={detailTab === 'shared' ? 'active' : ''}
                 onClick={() => setDetailTab('shared')}
               >
                 {t('gp.flowTabShared', { count: st.splitsIn.length })}
@@ -657,7 +670,7 @@ export default function MoneyFlowAudit({
                         </div>
                       </div>
                       <div className={`mfa-audit-amt ${s.status === 'disputed' ? 'mfa-warn' : ''}`}>
-                        {s.status === 'disputed' ? `(${t('gp.flowExcluded')}) ` : ''}{fmt(s.amount)}
+                        {fmt(s.amount)}
                       </div>
                     </div>
                   ))

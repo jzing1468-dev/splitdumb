@@ -295,3 +295,130 @@ test('Case 12: 50-scenario deterministic stress fuzz conserves every cent with z
     assertConservation(res, `fuzz trial ${trial}`);
   }
 });
+
+test('Case 13: affinity-guided greedy keeps existing payees stable when a small new expense flips creditor rank', () => {
+  // Alice paid $200 hotel (Alice $100, Carol $100) -> Alice +100, Carol -100
+  // Bob paid $199 car (Bob $100, Dave $79, Carol $20) -> Bob +99, Dave -79, Carol -20
+  const members = mkMembers('Alice', 'Bob', 'Carol', 'Dave');
+  const baseExpenses = [
+    { id: 'e1', payer_id: 'alice', amount: 200, payers_data: null },
+    { id: 'e2', payer_id: 'bob', amount: 199, payers_data: null },
+  ];
+  const baseSplits = [
+    { expense_id: 'e1', member_id: 'alice', share: 100 },
+    { expense_id: 'e1', member_id: 'carol', share: 100 },
+    { expense_id: 'e2', member_id: 'bob', share: 100 },
+    { expense_id: 'e2', member_id: 'dave', share: 79 },
+    { expense_id: 'e2', member_id: 'carol', share: 20 },
+  ];
+
+  const before = calculateSimplifiedDebts(members, baseExpenses, baseSplits, []);
+  assertConservation(before, 'affinity before coffee');
+  assert.deepEqual(
+    before.transactions.map(t => `${t.from.name}->${t.to.name}:${t.amount}`).sort(),
+    ['Carol->Alice:100', 'Carol->Bob:20', 'Dave->Bob:79']
+  );
+
+  // Bob buys $10 coffee split Bob $5 / Dave $5 -> Bob (+104) overtakes Alice (+100)
+  // Affinity-guided greedy MUST keep Carol->Alice:100 and Carol->Bob:20 unchanged!
+  const after = calculateSimplifiedDebts(
+    members,
+    [...baseExpenses, { id: 'e3', payer_id: 'bob', amount: 10, payers_data: null }],
+    [
+      ...baseSplits,
+      { expense_id: 'e3', member_id: 'bob', share: 5 },
+      { expense_id: 'e3', member_id: 'dave', share: 5 },
+    ],
+    []
+  );
+  assertConservation(after, 'affinity after coffee');
+  assert.deepEqual(
+    after.transactions.map(t => `${t.from.name}->${t.to.name}:${t.amount}`).sort(),
+    ['Carol->Alice:100', 'Carol->Bob:20', 'Dave->Bob:84']
+  );
+});
+
+test('Case 14: Pass 1 exact-match keeps minimal transfer count (2 transfers) and prefers direct affinity on ties', () => {
+  // Alice +50, Bob +50, Carol -50, Dave -50 — Carol directly owes Alice $50, Dave directly owes Bob $50
+  const members = mkMembers('Alice', 'Bob', 'Carol', 'Dave');
+  const expenses = [
+    { id: 'e1', payer_id: 'alice', amount: 100, payers_data: null },
+    { id: 'e2', payer_id: 'bob', amount: 100, payers_data: null },
+  ];
+  const splits = [
+    { expense_id: 'e1', member_id: 'alice', share: 50 },
+    { expense_id: 'e1', member_id: 'carol', share: 50 },
+    { expense_id: 'e2', member_id: 'bob', share: 50 },
+    { expense_id: 'e2', member_id: 'dave', share: 50 },
+  ];
+  const res = calculateSimplifiedDebts(members, expenses, splits, []);
+  assertConservation(res, 'pass 1 affinity tie');
+  assert.deepEqual(
+    res.transactions.map(t => `${t.from.name}->${t.to.name}:${t.amount}`).sort(),
+    ['Carol->Alice:50', 'Dave->Bob:50']
+  );
+
+  // Even when both debtors owe both creditors equally ($25 each), Pass 1 still yields 2 minimal transfers (not 4)
+  const sharedSplits = [
+    { expense_id: 'e1', member_id: 'alice', share: 50 },
+    { expense_id: 'e1', member_id: 'carol', share: 25 },
+    { expense_id: 'e1', member_id: 'dave', share: 25 },
+    { expense_id: 'e2', member_id: 'bob', share: 50 },
+    { expense_id: 'e2', member_id: 'carol', share: 25 },
+    { expense_id: 'e2', member_id: 'dave', share: 25 },
+  ];
+  const resShared = calculateSimplifiedDebts(members, expenses, sharedSplits, []);
+  assertConservation(resShared, 'shared minimal transfers');
+  assert.equal(resShared.transactions.length, 2);
+});
+
+test('Case 15: settlements reduce directOwed so paid-off pairs do not retain stale affinity', () => {
+  // Alice owed Bob $500 (Airbnb) and Carol $100 (Dinner). Alice already paid Bob $500.
+  // Later Bob pays $100 for Dave. Alice should still pay Carol $100 and Dave should pay Bob $100.
+  const members = mkMembers('Alice', 'Bob', 'Carol', 'Dave');
+  const expenses = [
+    { id: 'e1', payer_id: 'bob', amount: 500, payers_data: null },
+    { id: 'e2', payer_id: 'carol', amount: 100, payers_data: null },
+    { id: 'e3', payer_id: 'bob', amount: 100, payers_data: null },
+  ];
+  const splits = [
+    { expense_id: 'e1', member_id: 'alice', share: 500 },
+    { expense_id: 'e2', member_id: 'alice', share: 100 },
+    { expense_id: 'e3', member_id: 'dave', share: 100 },
+  ];
+  const settlements = [{ from_id: 'alice', to_id: 'bob', amount: 500 }];
+  const res = calculateSimplifiedDebts(members, expenses, splits, settlements);
+  assertConservation(res, 'stale affinity after settlement');
+  assert.deepEqual(
+    res.transactions.map(t => `${t.from.name}->${t.to.name}:${t.amount}`).sort(),
+    ['Alice->Carol:100', 'Dave->Bob:100']
+  );
+});
+
+test('Case 16: global highest-affinity pair first avoids debtor rank-flip cascades', () => {
+  // Bob paid $300 for Carol (directOwed Carol->Bob = 300)
+  // Alice paid $200 for Dave (directOwed Dave->Alice = 200)
+  // Bob paid $80 for Dave (directOwed Dave->Bob = 80)
+  // Dave owes $280 total, Carol owes $300 total -> Carol->Bob $300, Dave->Alice $200, Dave->Bob $80.
+  // Now Carol pays $40 for Eve (Carol drops to -$260, below Dave's -$280):
+  // Global highest-affinity pair (Carol->Bob $300) still matches first so Dave->Alice $200 stays untouched!
+  const members = mkMembers('Alice', 'Bob', 'Carol', 'Dave', 'Eve');
+  const expenses = [
+    { id: 'e1', payer_id: 'bob', amount: 300, payers_data: null },
+    { id: 'e2', payer_id: 'alice', amount: 200, payers_data: null },
+    { id: 'e3', payer_id: 'bob', amount: 80, payers_data: null },
+    { id: 'e4', payer_id: 'carol', amount: 40, payers_data: null },
+  ];
+  const splits = [
+    { expense_id: 'e1', member_id: 'carol', share: 300 },
+    { expense_id: 'e2', member_id: 'dave', share: 200 },
+    { expense_id: 'e3', member_id: 'dave', share: 80 },
+    { expense_id: 'e4', member_id: 'eve', share: 40 },
+  ];
+  const res = calculateSimplifiedDebts(members, expenses, splits, []);
+  assertConservation(res, 'debtor rank-flip stability');
+  assert.deepEqual(
+    res.transactions.map(t => `${t.from.name}->${t.to.name}:${t.amount}`).sort(),
+    ['Carol->Bob:260', 'Dave->Alice:200', 'Dave->Bob:80', 'Eve->Bob:40']
+  );
+});

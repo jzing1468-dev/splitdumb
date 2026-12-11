@@ -31,6 +31,184 @@ import { useI18n } from './i18n';
  *   - auditEntries: array (optional, for audit log tab)
  *   - onRefresh: () => void (optional, called after mutations to refetch data)
  */
+const AUDIT_BADGE_STYLES = {
+  create:      { bg: 'rgba(22, 163, 74, 0.14)', color: 'var(--green)' },
+  confirmed:   { bg: 'rgba(22, 163, 74, 0.14)', color: 'var(--green)' },
+  update:      { bg: 'rgba(59, 130, 246, 0.14)', color: 'var(--accent)' },
+  disputed:    { bg: 'rgba(217, 119, 6, 0.16)', color: '#b45309' },
+  unconfirmed: { bg: 'var(--surface2)', color: 'var(--text-dim)' },
+  delete:      { bg: 'rgba(220, 38, 38, 0.14)', color: 'var(--red)' },
+  other:       { bg: 'var(--surface2)', color: 'var(--text-dim)' },
+};
+
+function describeAuditEntry(entry, members) {
+  const rawChanges = entry?.changes;
+  let ch = {};
+  if (rawChanges && typeof rawChanges === 'object') {
+    ch = rawChanges;
+  } else if (typeof rawChanges === 'string') {
+    try { ch = JSON.parse(rawChanges) || {}; } catch { ch = {}; }
+  }
+  const memberName = (id) => {
+    if (!id) return '';
+    return members?.find(m => m.id === id)?.name || '';
+  };
+  const strVal = (v) => {
+    if (v == null) return '';
+    if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') return String(v);
+    if (typeof v === 'object' && ('from' in v || 'to' in v)) {
+      return `${strVal(v.from)} → ${strVal(v.to)}`;
+    }
+    try { return JSON.stringify(v); } catch { return ''; }
+  };
+  const fmtMoney = (v) => (v != null && Number.isFinite(Number(v)) ? `$${Number(v).toFixed(2)}` : '');
+
+  const type = strVal(entry?.entity_type);
+  const action = strVal(entry?.action);
+  let badgeText = action;
+  let badgeKind = AUDIT_BADGE_STYLES[action] ? action : 'other';
+  let summary = `${action} ${type}`;
+  let primaryDetail = '';
+  const subDetails = [];
+
+  if (type === 'settlement') {
+    const from = strVal(ch.from) || '?';
+    const to = strVal(ch.to) || '?';
+    const amt = fmtMoney(ch.amount);
+    primaryDetail = `${from} → ${to}${amt ? ` · ${amt}` : ''}`;
+    if (action === 'create') {
+      badgeText = 'Marked paid';
+      badgeKind = 'create';
+      summary = 'marked settlement paid';
+    } else if (action === 'confirmed') {
+      badgeText = 'Confirmed';
+      badgeKind = 'confirmed';
+      summary = 'confirmed settlement';
+    } else if (action === 'disputed') {
+      badgeText = 'Disputed';
+      badgeKind = 'disputed';
+      summary = 'disputed settlement';
+    } else if (action === 'unconfirmed') {
+      badgeText = 'Undid confirm';
+      badgeKind = 'unconfirmed';
+      summary = 'reverted confirmation';
+    } else if (action === 'pending') {
+      badgeText = 'Pending';
+      badgeKind = 'unconfirmed';
+      summary = 'marked settlement pending';
+    } else if (action === 'delete') {
+      badgeText = 'Cancelled';
+      badgeKind = 'delete';
+      summary = 'cancelled settlement';
+    }
+    if (ch.previous_status && ch.status && ch.previous_status !== ch.status) {
+      subDetails.push(`Status: ${strVal(ch.previous_status)} → ${strVal(ch.status)}`);
+    } else if (action === 'delete' && ch.previous_status) {
+      subDetails.push(`Was ${strVal(ch.previous_status)}`);
+    }
+  } else if (type === 'settlement_attachment') {
+    primaryDetail = ch.filename ? `📎 ${strVal(ch.filename)}` : '';
+    if (action === 'upload') {
+      badgeText = 'Proof added';
+      badgeKind = 'create';
+      summary = 'uploaded settlement proof';
+    } else if (action === 'delete') {
+      badgeText = 'Proof removed';
+      badgeKind = 'delete';
+      summary = 'removed settlement proof';
+    }
+  } else if (type === 'expense') {
+    const desc = strVal(ch.description || ch.prev_description);
+    const amt = fmtMoney(ch.amount);
+    const payer = strVal(ch.payer) || memberName(ch.payer_id);
+    if (action === 'create') {
+      badgeText = 'Added';
+      badgeKind = 'create';
+      summary = 'added expense';
+    } else if (action === 'update') {
+      badgeText = 'Edited';
+      badgeKind = 'update';
+      summary = 'edited expense';
+    } else if (action === 'delete') {
+      badgeText = 'Deleted';
+      badgeKind = 'delete';
+      summary = 'deleted expense';
+    }
+    const parts = [];
+    if (desc) parts.push(desc);
+    if (amt) parts.push(amt);
+    if (payer) parts.push(`paid by ${payer}`);
+    primaryDetail = parts.join(' · ');
+
+    if (action === 'update') {
+      if (ch.prev_amount != null && ch.amount != null && Number(ch.prev_amount) !== Number(ch.amount)) {
+        subDetails.push(`Amount: ${fmtMoney(ch.prev_amount)} → ${fmtMoney(ch.amount)}`);
+      }
+      if (ch.prev_description && ch.description && ch.prev_description !== ch.description) {
+        subDetails.push(`Description: "${strVal(ch.prev_description)}" → "${strVal(ch.description)}"`);
+      }
+      if (ch.prev_payer && payer && ch.prev_payer !== payer) {
+        subDetails.push(`Payer: ${strVal(ch.prev_payer)} → ${payer}`);
+      }
+    }
+    const meta = [];
+    if (ch.date) meta.push(strVal(ch.date));
+    if (ch.split_type) meta.push(strVal(ch.split_type));
+    if (ch.category) meta.push(strVal(ch.category));
+    if (meta.length > 0) subDetails.push(meta.join(' · '));
+
+    if (ch.splits && typeof ch.splits === 'object' && !Array.isArray(ch.splits)) {
+      const splitStr = Object.entries(ch.splits)
+        .map(([n, v]) => `${n} ${fmtMoney(v)}`)
+        .join(', ');
+      if (splitStr) subDetails.push(`Splits: ${splitStr}`);
+    }
+  } else if (type === 'member') {
+    if (action === 'create') { badgeText = 'Added'; badgeKind = 'create'; summary = 'added member'; }
+    else if (action === 'update') { badgeText = 'Updated'; badgeKind = 'update'; summary = 'updated member'; }
+    else if (action === 'delete') { badgeText = 'Removed'; badgeKind = 'delete'; summary = 'removed member'; }
+    if (ch.name) {
+      primaryDetail = strVal(ch.name);
+      const otherKeys = Object.keys(ch).filter(k => k !== 'name' && k !== 'group_code');
+      if (otherKeys.length > 0) subDetails.push(`Updated: ${otherKeys.join(', ')}`);
+    } else {
+      primaryDetail = Object.keys(ch).filter(k => k !== 'group_code').join(', ');
+    }
+    if (action === 'delete' && ch.balance != null) {
+      subDetails.push(`Balance: ${fmtMoney(ch.balance)}${ch.force ? ' (forced)' : ''}`);
+    }
+  } else if (type === 'subgroup') {
+    if (action === 'create') { badgeText = 'Added'; badgeKind = 'create'; summary = 'created subgroup'; }
+    else if (action === 'update') { badgeText = 'Updated'; badgeKind = 'update'; summary = 'updated subgroup'; }
+    else if (action === 'delete') { badgeText = 'Deleted'; badgeKind = 'delete'; summary = 'deleted subgroup'; }
+    primaryDetail = strVal(ch.label);
+  } else if (type === 'attachment') {
+    badgeText = action === 'upload' ? 'Uploaded' : 'Deleted';
+    badgeKind = action === 'upload' ? 'create' : 'delete';
+    summary = action === 'upload' ? 'uploaded receipt' : 'deleted receipt';
+    primaryDetail = ch.filename ? `📎 ${strVal(ch.filename)}` : '';
+  } else if (type === 'group') {
+    badgeText = action;
+    badgeKind = action === 'delete' ? 'delete' : action === 'create' ? 'create' : 'update';
+    summary = `${action} group`;
+    if (ch.name) primaryDetail = `${strVal(ch.name)}${ch.code ? ` (${strVal(ch.code)})` : ''}`;
+    else {
+      const kv = Object.entries(ch).map(([k, v]) => `${k}: ${strVal(v)}`);
+      if (kv.length > 0) primaryDetail = kv.join(' · ');
+    }
+  } else {
+    primaryDetail = strVal(ch.title || ch.text || ch.member || ch.name || ch.filename);
+  }
+
+  return {
+    badgeText: strVal(badgeText),
+    badgeKind,
+    summary: strVal(summary),
+    primaryDetail: strVal(primaryDetail),
+    subDetails: subDetails.map(strVal).filter(Boolean),
+  };
+}
+
 function GroupPage({
   group,
   members,
@@ -109,6 +287,8 @@ function GroupPage({
   const [showProfileEdit, setShowProfileEdit] = useState(false);
   const [copiedPay, setCopiedPay] = useState(null);
   const [showConfirmed, setShowConfirmed] = useState(false);
+  const [showSettlementHistory, setShowSettlementHistory] = useState(true);
+  const [historyFilter, setHistoryFilter] = useState('all');
   const [showAccessModal, setShowAccessModal] = useState(false);
   const [accessBusy, setAccessBusy] = useState(false);
   const [editingGroupName, setEditingGroupName] = useState(false);
@@ -479,6 +659,8 @@ function GroupPage({
   const allSettled = (transactions || []).length === 0;
   const pendingSettlements = settlements?.filter(s => s.status === 'pending') || [];
   const pendingTotal = pendingSettlements.reduce((s, x) => s + Number(x.amount || 0), 0);
+  const disputedSettlements = settlements?.filter(s => s.status === 'disputed') || [];
+  const disputedTotal = disputedSettlements.reduce((s, x) => s + Number(x.amount || 0), 0);
 
   // ── Hero metrics (004 redesign) ──
   const actorBal = balances?.[actor.id]?.balance || 0;
@@ -488,8 +670,8 @@ function GroupPage({
     .filter(s => s.status === 'confirmed')
     .reduce((s, x) => s + x.amount, 0);
   // Share of all money that ever needed to move that has moved (confirmed)
-  const progressPct = (confirmedPaid + pendingTotal + outstandingTotal) > 0
-    ? confirmedPaid / (confirmedPaid + pendingTotal + outstandingTotal)
+  const progressPct = (confirmedPaid + pendingTotal + disputedTotal + outstandingTotal) > 0
+    ? confirmedPaid / (confirmedPaid + pendingTotal + disputedTotal + outstandingTotal)
     : 1;
   const initialsOf = (name) =>
     (name || '?').trim().split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase() || '?';
@@ -1026,7 +1208,7 @@ function GroupPage({
             className={`shell-dock-tab ${tab === 'debts' ? 'active' : ''}`}
             onClick={() => setTab('debts')}
           >
-            {t('gp.dockSettle')}{pendingSettlements.length > 0 ? ` (${pendingSettlements.length})` : ''}
+            {t('gp.dockSettle')}{(pendingSettlements.length + disputedSettlements.length) > 0 ? ` (${pendingSettlements.length + disputedSettlements.length})` : ''}
           </button>
           <button
             type="button"
@@ -1067,6 +1249,33 @@ function GroupPage({
           </div>
           <span style={{ fontSize: '0.76rem', fontWeight: 600, color: '#b45309', flexShrink: 0 }}>{t('gp.openArrow')}</span>
         </button>
+      )}
+
+      {disputedSettlements.length > 0 && (
+        <div
+          role="alert"
+          data-testid="disputed-settlements-banner"
+          style={{
+            padding: '9px 14px', margin: '0 0 12px',
+            background: 'rgba(217, 119, 6, 0.10)', border: '1px solid rgba(217, 119, 6, 0.45)',
+            borderRadius: 'var(--radius-sm)', display: 'flex',
+            justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap',
+          }}
+        >
+          <span style={{ fontSize: '0.8rem', color: '#b45309', fontWeight: 600, flex: 1, minWidth: 0 }}>
+            ⚠️ {t('gp.disputedBanner', { count: disputedSettlements.length, total: disputedTotal.toFixed(2) })}
+          </span>
+          {tab !== 'debts' && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-xs"
+              style={{ width: 'auto', flexShrink: 0 }}
+              onClick={() => setTab('debts')}
+            >
+              {t('gp.unconfirmedBannerBtn')}
+            </button>
+          )}
+        </div>
       )}
 
       {pendingSettlements.length > 0 && (
@@ -1212,19 +1421,21 @@ function GroupPage({
 
           {/* Compact Sub-View Toggle (Expenses | Summary | History) */}
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
-            <div style={{ display: 'flex', gap: 6 }}>
+            <div className="sub-seg" role="tablist">
               <button
                 type="button"
-                className={`btn btn-xs ${activitySub === 'list' ? 'btn-primary' : 'btn-secondary'}`}
-                style={{ width: 'auto', borderRadius: '999px' }}
+                role="tab"
+                aria-selected={activitySub === 'list'}
+                className={activitySub === 'list' ? 'active' : ''}
                 onClick={() => setActivitySub('list')}
               >
                 {t('gp.tabExpenses', { count: (expenses || []).length })}
               </button>
               <button
                 type="button"
-                className={`btn btn-xs ${activitySub === 'summary' ? 'btn-primary' : 'btn-secondary'}`}
-                style={{ width: 'auto', borderRadius: '999px' }}
+                role="tab"
+                aria-selected={activitySub === 'summary'}
+                className={activitySub === 'summary' ? 'active' : ''}
                 onClick={() => setActivitySub('summary')}
               >
                 {t('gp.tabSummary')}
@@ -1232,8 +1443,9 @@ function GroupPage({
               {features.auditLog && (
                 <button
                   type="button"
-                  className={`btn btn-xs ${activitySub === 'history' ? 'btn-primary' : 'btn-secondary'}`}
-                  style={{ width: 'auto', borderRadius: '999px' }}
+                  role="tab"
+                  aria-selected={activitySub === 'history'}
+                  className={activitySub === 'history' ? 'active' : ''}
                   onClick={() => setActivitySub('history')}
                 >
                   {t('gp.tabHistory')}
@@ -1645,24 +1857,80 @@ function GroupPage({
             </div>
           )}
 
-          {activitySub === 'history' && features.auditLog && (
-            <div className="shell-card" style={{ padding: 0 }}>
-              {(!auditEntries || auditEntries.length === 0) ? (
-                <div className="empty-state"><p>No activity yet</p></div>
-              ) : (
-                auditEntries.map(entry => {
-                  const d = new Date(entry.created_at + 'Z');
-                  const ts = Number.isNaN(d.getTime()) ? entry.created_at : d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-                  return (
-                    <div key={entry.id} style={{ padding: '10px 14px', borderBottom: '1px solid var(--border)', fontSize: '0.8rem', display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-                      <span><strong>{entry.member_name || 'System'}</strong> {entry.action} {entry.entity_type}</span>
-                      <span style={{ color: 'var(--text-muted)', fontSize: '0.72rem', flexShrink: 0 }}>{ts}</span>
-                    </div>
-                  );
-                })
-              )}
-            </div>
-          )}
+          {activitySub === 'history' && features.auditLog && (() => {
+            const allEntries = auditEntries || [];
+            const filteredEntries = allEntries.filter(entry => {
+              if (historyFilter === 'all') return true;
+              if (historyFilter === 'settlement') return entry.entity_type === 'settlement' || entry.entity_type === 'settlement_attachment';
+              if (historyFilter === 'expense') return entry.entity_type === 'expense' || entry.entity_type === 'attachment';
+              return !['settlement', 'settlement_attachment', 'expense', 'attachment'].includes(entry.entity_type);
+            });
+            const filterDefs = [
+              { id: 'all', label: t('gp.historyFilterAll') },
+              { id: 'settlement', label: t('gp.historyFilterSettlements') },
+              { id: 'expense', label: t('gp.historyFilterExpenses') },
+              { id: 'other', label: t('gp.historyFilterOther') },
+            ];
+            return (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div className="sub-seg" role="tablist" style={{ alignSelf: 'flex-start' }}>
+                  {filterDefs.map(f => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={historyFilter === f.id}
+                      className={historyFilter === f.id ? 'active' : ''}
+                      onClick={() => setHistoryFilter(f.id)}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="shell-card" style={{ padding: 0 }} data-testid="audit-history-list">
+                  {filteredEntries.length === 0 ? (
+                    <div className="empty-state"><p>No activity yet</p></div>
+                  ) : (
+                    filteredEntries.map(entry => {
+                      const d = new Date(entry.created_at + 'Z');
+                      const ts = Number.isNaN(d.getTime()) ? entry.created_at : d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+                      const info = describeAuditEntry(entry, members);
+                      const badgeStyle = AUDIT_BADGE_STYLES[info.badgeKind] || AUDIT_BADGE_STYLES.other;
+                      return (
+                        <div key={entry.id} style={{ padding: '10px 14px', borderBottom: '1px solid var(--border)', fontSize: '0.82rem', display: 'flex', flexDirection: 'column', gap: 4 }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', minWidth: 0 }}>
+                              <span style={{ fontSize: '0.68rem', fontWeight: 600, padding: '1px 7px', borderRadius: '999px', background: badgeStyle.bg, color: badgeStyle.color }}>
+                                {info.badgeText}
+                              </span>
+                              <span>
+                                <strong>{entry.member_name || 'System'}</strong> {info.summary}
+                              </span>
+                            </div>
+                            <span style={{ color: 'var(--text-muted)', fontSize: '0.72rem', flexShrink: 0 }}>{ts}</span>
+                          </div>
+                          {info.primaryDetail && (
+                            <div style={{ fontWeight: 600, color: 'var(--text)', fontSize: '0.82rem', paddingLeft: 2 }}>
+                              {info.primaryDetail}
+                            </div>
+                          )}
+                          {info.subDetails.length > 0 && (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 2, paddingLeft: 2 }}>
+                              {info.subDetails.map((line, i) => (
+                                <div key={i} style={{ fontSize: '0.74rem', color: 'var(--text-dim)', lineHeight: 1.35 }}>
+                                  {line}
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            );
+          })()}
         </div>
       )}
 
@@ -1683,6 +1951,13 @@ function GroupPage({
                   return aMine - bMine;
                 })
               : pendingSettlements;
+            const sortedDisputed = actor?.id
+              ? [...disputedSettlements].sort((a, b) => {
+                  const aMine = (a.from_id || a.fromId) === actor.id || (a.to_id || a.toId) === actor.id ? 0 : 1;
+                  const bMine = (b.from_id || b.fromId) === actor.id || (b.to_id || b.toId) === actor.id ? 0 : 1;
+                  return aMine - bMine;
+                })
+              : disputedSettlements;
 
             const renderDebtRow = (d, { highlightActor = false } = {}) => {
               const pairKey = `${d.from.id}|${d.to.id}`;
@@ -1773,19 +2048,21 @@ function GroupPage({
             <div className="tab-panel" key="debts-panel">
               {/* Compact Sub-View Toggle (List | Flow & Audit) */}
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
-                <div style={{ display: 'flex', gap: 6 }}>
+                <div className="sub-seg" role="tablist">
                   <button
                     type="button"
-                    className={`btn btn-xs ${settleSub === 'list' ? 'btn-primary' : 'btn-secondary'}`}
-                    style={{ width: 'auto', borderRadius: '999px' }}
+                    role="tab"
+                    aria-selected={settleSub === 'list'}
+                    className={settleSub === 'list' ? 'active' : ''}
                     onClick={() => setSettleSub('list')}
                   >
                     {t('gp.tabSettleList')}
                   </button>
                   <button
                     type="button"
-                    className={`btn btn-xs ${settleSub === 'flow' ? 'btn-primary' : 'btn-secondary'}`}
-                    style={{ width: 'auto', borderRadius: '999px' }}
+                    role="tab"
+                    aria-selected={settleSub === 'flow'}
+                    className={settleSub === 'flow' ? 'active' : ''}
                     onClick={() => setSettleSub('flow')}
                   >
                     {t('gp.tabSettleFlow')}
@@ -1804,7 +2081,7 @@ function GroupPage({
                 />
               ) : (
             <>
-              {allSettled && pendingSettlements.length === 0 ? (
+              {allSettled && pendingSettlements.length === 0 && disputedSettlements.length === 0 ? (
                 <div className="all-settled">
                   <span className="icon">🎉</span>
                   <h3>{t('gp.allSettledTitle')}</h3>
@@ -1836,6 +2113,88 @@ function GroupPage({
                         {!actor?.id && copySummaryBtn}
                       </div>
                       {otherDebts.map(d => renderDebtRow(d))}
+                    </div>
+                  )}
+                  {sortedDisputed.length > 0 && (
+                    <div className="card" data-testid="disputed-settlements-card" style={{ borderColor: 'rgba(217, 119, 6, 0.45)' }}>
+                      <div className="card-title" style={{ color: '#b45309' }}>
+                        ⚠️ {t('gp.disputedSection')} ({sortedDisputed.length})
+                      </div>
+                      <div style={{ fontSize: '0.78rem', color: 'var(--text-dim)', marginBottom: 10, lineHeight: 1.4 }}>
+                        {t('gp.disputedWarningNote')}
+                      </div>
+                      {sortedDisputed.map(s => {
+                        const fromName = s.from_name || members?.find(m => m.id === (s.from_id || s.fromId))?.name || '?';
+                        const toName = s.to_name || members?.find(m => m.id === (s.to_id || s.toId))?.name || '?';
+                        const atts = s.attachments || [];
+                        return (
+                          <div key={s.id} className="settlement-item" style={{ flexWrap: 'wrap', gap: 8 }}>
+                            <div style={{ flex: 1, minWidth: 160 }}>
+                              <div style={{ fontWeight: 600, fontSize: '0.9rem', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                <span>{t('gp.paidSentence', { from: fromName, to: toName })}</span>
+                                <span className="settlement-status disputed" style={{ fontSize: '0.68rem', padding: '1px 7px', borderRadius: '999px', fontWeight: 600 }}>
+                                  {t('gp.disputedBadge')}
+                                </span>
+                              </div>
+                              <div style={{ fontSize: '0.82rem', color: 'var(--text-dim)' }}>${s.amount.toFixed(2)}</div>
+                              {atts.length > 0 && (
+                                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
+                                  {atts.map(a => (
+                                    <span key={a.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: '0.72rem', background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: '999px', padding: '2px 8px' }}>
+                                      <a
+                                        href={adapter.getSettlementAttachmentUrl ? adapter.getSettlementAttachmentUrl(a.id) : '#'}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        style={{ color: 'var(--accent)', textDecoration: 'none', maxWidth: 140, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                                      >
+                                        📎 {a.filename}
+                                      </a>
+                                      {adapter.deleteSettlementAttachment && (
+                                        <button
+                                          type="button"
+                                          onClick={() => handleDeleteSettlementProof(a.id)}
+                                          title={t('gp.deleteProof')}
+                                          style={{ border: 'none', background: 'none', color: 'var(--text-muted)', cursor: 'pointer', padding: 0, fontSize: '0.75rem', lineHeight: 1 }}
+                                        >
+                                          ×
+                                        </button>
+                                      )}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                            <div style={{ display: 'flex', gap: 6, flexShrink: 0, alignItems: 'center', flexWrap: 'wrap' }}>
+                              {adapter.uploadSettlementAttachment && (
+                                <label className="btn btn-secondary btn-xs" style={{ width: 'auto', cursor: 'pointer', margin: 0 }}>
+                                  📎 {uploadingProofId === s.id ? t('gp.uploadingProof') : t('gp.uploadProof')}
+                                  <input
+                                    type="file"
+                                    accept="image/*,.pdf"
+                                    style={{ display: 'none' }}
+                                    disabled={uploadingProofId === s.id}
+                                    onChange={e => {
+                                      const f = e.target.files?.[0];
+                                      e.target.value = '';
+                                      if (f) handleUploadSettlementProof(s.id, f);
+                                    }}
+                                  />
+                                </label>
+                              )}
+                              {adapter.confirmSettlement && (
+                                <button className="btn btn-primary btn-xs" style={{ width: 'auto' }} onClick={() => confirmSettlement(s.id)} title={t('gp.confirmBtn')}>
+                                  ✓ {t('gp.confirmBtn')}
+                                </button>
+                              )}
+                              {adapter.cancelSettlement && (
+                                <button className="btn btn-danger-outline btn-xs" style={{ width: 'auto' }} onClick={() => cancelSettlement(s.id)} title="Cancel this record">
+                                  {t('common.cancel')}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
                   {sortedPending.length > 0 && (
@@ -1987,6 +2346,61 @@ function GroupPage({
                         </div>
                       );
                     })}
+                  </div>
+                );
+              })()}
+              {features.auditLog && (() => {
+                const settlementLogs = (auditEntries || []).filter(
+                  e => e.entity_type === 'settlement' || e.entity_type === 'settlement_attachment'
+                );
+                return (
+                  <div className="card" data-testid="settlement-history-card">
+                    <div
+                      className="card-title"
+                      style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6, marginBottom: showSettlementHistory ? 8 : 0 }}
+                      onClick={() => setShowSettlementHistory(v => !v)}
+                    >
+                      <span>📜 {t('gp.settlementHistoryTitle', { count: settlementLogs.length })} {showSettlementHistory ? '▾' : '▸'}</span>
+                    </div>
+                    {showSettlementHistory && (
+                      settlementLogs.length === 0 ? (
+                        <div style={{ fontSize: '0.8rem', color: 'var(--text-dim)', padding: '4px 0' }}>
+                          {t('gp.settlementHistoryEmpty')}
+                        </div>
+                      ) : (
+                        <div style={{ display: 'flex', flexDirection: 'column' }}>
+                          {settlementLogs.map(entry => {
+                            const d = new Date(entry.created_at + 'Z');
+                            const ts = Number.isNaN(d.getTime()) ? entry.created_at : d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+                            const info = describeAuditEntry(entry, members);
+                            const badgeStyle = AUDIT_BADGE_STYLES[info.badgeKind] || AUDIT_BADGE_STYLES.other;
+                            return (
+                              <div key={entry.id} className="settlement-item" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 4, padding: '8px 0' }}>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', fontSize: '0.82rem' }}>
+                                    <span style={{ fontSize: '0.68rem', fontWeight: 600, padding: '1px 7px', borderRadius: '999px', background: badgeStyle.bg, color: badgeStyle.color }}>
+                                      {info.badgeText}
+                                    </span>
+                                    <span><strong>{entry.member_name || 'System'}</strong> {info.summary}</span>
+                                  </div>
+                                  <span style={{ color: 'var(--text-muted)', fontSize: '0.72rem', flexShrink: 0 }}>{ts}</span>
+                                </div>
+                                {info.primaryDetail && (
+                                  <div style={{ fontWeight: 600, fontSize: '0.84rem', color: 'var(--text)' }}>
+                                    {info.primaryDetail}
+                                  </div>
+                                )}
+                                {info.subDetails.length > 0 && (
+                                  <div style={{ fontSize: '0.74rem', color: 'var(--text-dim)' }}>
+                                    {info.subDetails.join(' · ')}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )
+                    )}
                   </div>
                 );
               })()}
@@ -2507,6 +2921,7 @@ function GroupPage({
         <AddSettlement
           members={members}
           debts={transactions || []}
+          balances={balances}
           adapter={adapter}
           actor={actor}
           onClose={() => setShowAddSettlement(false)}

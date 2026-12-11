@@ -125,7 +125,7 @@ export function computeBalances(doc) {
 
   const settlements = doc.getArray('settlements')
     .toArray()
-    .filter(s => s.status === 'confirmed' || s.status === 'pending')
+    .filter(s => s.status === 'confirmed' || s.status === 'pending' || s.status === 'disputed')
     .map(s => ({ from_id: s.fromId || s.from_id, to_id: s.toId || s.to_id, amount: s.amount }));
 
   return calculateSimplifiedDebts(members, expenses, expenseSplits, settlements);

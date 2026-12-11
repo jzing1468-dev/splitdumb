@@ -9,11 +9,12 @@ import { copyText } from './clipboard';
  * Props:
  *   - members: array of { id, name, color, venmo_link, zelle_handle }
  *   - debts: array of { from: { id, name }, to: { id, name }, amount }
+ *   - balances: optional object { [id]: { name, balance } }
  *   - adapter: { addSettlement: async (data) => settlement }
  *   - onClose: () => void
  *   - onSaved: () => void
  */
-function AddSettlement({ members, debts, adapter, actor, onClose, onSaved }) {
+function AddSettlement({ members, debts, balances = null, adapter, actor, onClose, onSaved }) {
   const { t } = useI18n();
   const initialFromId = actor?.id || debts[0]?.from?.id || members?.[0]?.id || '';
   const initialDebt = debts.find(d => d.from.id === initialFromId);
@@ -88,6 +89,36 @@ function AddSettlement({ members, debts, adapter, actor, onClose, onSaved }) {
 
   const getMember = (id) => members?.find(m => m.id === id);
   const payee = getMember(toId);
+  const payeeBalance = useMemo(() => {
+    if (!balances || !toId || !balances[toId]) return null;
+    const b = Number(balances[toId].balance);
+    return Number.isFinite(b) ? b : null;
+  }, [balances, toId]);
+
+  const overpayWarning = useMemo(() => {
+    if (!payee || payeeBalance === null) return '';
+    const amt = parseFloat(amount);
+    if (!amt || amt <= 0) return '';
+    if (payeeBalance <= 0.005) {
+      const balStr = (payeeBalance < -0.005 ? '−$' : '$') + Math.abs(payeeBalance).toFixed(2);
+      const overpay = (amt + Math.abs(Math.min(0, payeeBalance))).toFixed(2);
+      return t('settle.alreadySettledWarn', {
+        name: payee.name,
+        balance: balStr,
+        amount: amt.toFixed(2),
+        overpay,
+      });
+    }
+    if (outstanding === 0 && amt > payeeBalance + 0.01) {
+      return t('settle.overpayCreditorWarn', {
+        name: payee.name,
+        owed: payeeBalance.toFixed(2),
+        amount: amt.toFixed(2),
+        overpay: (amt - payeeBalance).toFixed(2),
+      });
+    }
+    return '';
+  }, [payee, payeeBalance, amount, outstanding, t]);
   const payeeVenmoUrl = (() => {
     if (!payee?.venmo_link) return null;
     const v = String(payee.venmo_link).trim();
@@ -194,12 +225,32 @@ function AddSettlement({ members, debts, adapter, actor, onClose, onSaved }) {
             </div>
           )}
 
+          {overpayWarning && (
+            <div
+              role="alert"
+              data-testid="overpay-creditor-warning"
+              style={{
+                background: 'rgba(217, 119, 6, 0.12)',
+                border: '1px solid rgba(217, 119, 6, 0.45)',
+                color: '#b45309',
+                borderRadius: 'var(--radius-sm)',
+                padding: '10px 12px',
+                marginBottom: 14,
+                fontSize: '0.8rem',
+                lineHeight: 1.45,
+                fontWeight: 500,
+              }}
+            >
+              ⚠️ {overpayWarning}
+            </div>
+          )}
+
           <div style={{ display: 'flex', gap: 10 }}>
             <button className="btn btn-secondary" type="button" onClick={onClose} style={{ flex: '0 0 auto', width: 'auto' }}>
               {t('common.cancel')}
             </button>
             <button className="btn btn-primary" type="submit" disabled={saving} style={{ flex: 1 }}>
-              {saving ? t('common.saving') : t('settle.title')}
+              {saving ? t('common.saving') : (overpayWarning ? t('settle.confirmOverpayBtn') : t('settle.title'))}
             </button>
           </div>
         </form>
