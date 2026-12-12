@@ -1,5 +1,5 @@
-import { useState, useMemo } from 'react';
-import { DEFAULT_CURRENCY, formatMoney, getCurrencySymbol } from '@splitdumb/core/currencies';
+import { useState, useMemo, useRef } from 'react';
+import { CURRENCIES, DEFAULT_CURRENCY, formatMoney, getCurrencySymbol } from '@splitdumb/core/currencies';
 import NumberInput from './NumberInput';
 import { useI18n } from './i18n';
 import { copyText } from './clipboard';
@@ -15,7 +15,7 @@ import { copyText } from './clipboard';
  *   - onClose: () => void
  *   - onSaved: () => void
  */
-function AddSettlement({ members, debts, balances = null, baseCurrency = DEFAULT_CURRENCY, adapter, actor, onClose, onSaved }) {
+function AddSettlement({ members, debts, balances = null, baseCurrency = DEFAULT_CURRENCY, currencyMode = 'fixed', initialConvertCurrency = null, initialConvertRate = '', adapter, actor, onClose, onSaved }) {
   const { t } = useI18n();
   const initialFromId = actor?.id || debts[0]?.from?.id || members?.[0]?.id || '';
   const initialDebt = debts.find(d => d.from.id === initialFromId);
@@ -37,6 +37,63 @@ function AddSettlement({ members, debts, balances = null, baseCurrency = DEFAULT
   const [saving, setSaving] = useState(false);
   const [copiedZelle, setCopiedZelle] = useState(false);
   const [error, setError] = useState('');
+
+  const defaultTargetCur = baseCurrency === DEFAULT_CURRENCY ? 'EUR' : DEFAULT_CURRENCY;
+  const [convertEnabled, setConvertEnabled] = useState(Boolean(initialConvertCurrency && initialConvertCurrency !== baseCurrency));
+  const [targetCurrency, setTargetCurrency] = useState(
+    initialConvertCurrency && initialConvertCurrency !== baseCurrency ? initialConvertCurrency : defaultTargetCur
+  );
+  const [exchangeRate, setExchangeRate] = useState(initialConvertRate ? String(initialConvertRate) : '');
+  const [fetchingRate, setFetchingRate] = useState(false);
+  const [rateError, setRateError] = useState('');
+  const rateReqRef = useRef(0);
+
+  const parsedRate = parseFloat(exchangeRate);
+  const hasValidRate = Number.isFinite(parsedRate) && parsedRate > 0;
+  const convertedSettlementAmount = useMemo(() => {
+    const amt = parseFloat(amount);
+    if (!convertEnabled || !hasValidRate || !Number.isFinite(amt) || amt <= 0) return null;
+    return Math.round(amt * parsedRate * 100) / 100;
+  }, [convertEnabled, hasValidRate, amount, parsedRate]);
+
+  const fetchRate = async (toCur) => {
+    if (!adapter?.getExchangeRate || !toCur || toCur === baseCurrency) return;
+    const reqId = ++rateReqRef.current;
+    setFetchingRate(true);
+    setRateError('');
+    try {
+      const data = await adapter.getExchangeRate(baseCurrency, toCur);
+      if (reqId !== rateReqRef.current) return;
+      if (data?.rate && Number.isFinite(Number(data.rate))) {
+        setExchangeRate(String(Number(data.rate.toFixed(6))));
+      }
+    } catch {
+      if (reqId !== rateReqRef.current) return;
+      setRateError(t('currency.rateFetchError'));
+    } finally {
+      if (reqId === rateReqRef.current) setFetchingRate(false);
+    }
+  };
+
+  const handleToggleConvert = (checked) => {
+    setConvertEnabled(checked);
+    setRateError('');
+    if (checked && !exchangeRate && targetCurrency !== baseCurrency && adapter?.getExchangeRate) {
+      fetchRate(targetCurrency);
+    }
+  };
+
+  const handleTargetCurrencyChange = (nextCur) => {
+    rateReqRef.current += 1;
+    setFetchingRate(false);
+    setTargetCurrency(nextCur);
+    setRateError('');
+    if (nextCur === baseCurrency) {
+      setExchangeRate('');
+    } else if (adapter?.getExchangeRate) {
+      fetchRate(nextCur);
+    }
+  };
 
   // Amount currently suggested for this pair (0 if the suggestion has no such pair)
   const outstanding = useMemo(() => {
@@ -77,9 +134,17 @@ function AddSettlement({ members, debts, balances = null, baseCurrency = DEFAULT
     // Only cap when the suggestion actually has this pair — real-world payments
     // outside the suggested pairs are allowed and net out once confirmed
     if (outstanding > 0 && amt > outstanding + 0.01) { setError(`Can't exceed ${formatMoney(outstanding, baseCurrency)} — that's what's owed for this pair`); return; }
+    const isConverting = convertEnabled && targetCurrency !== baseCurrency;
+    if (isConverting && !hasValidRate) { setError(t('currency.rateRequired')); return; }
     setSaving(true);
     try {
-      await adapter.addSettlement({ from_id: fromId, to_id: toId, amount: amt });
+      const payload = { from_id: fromId, to_id: toId, amount: amt };
+      if (isConverting) {
+        payload.settled_currency = targetCurrency;
+        payload.exchange_rate = parsedRate;
+        payload.settled_amount = Math.round(amt * parsedRate * 100) / 100;
+      }
+      await adapter.addSettlement(payload);
       onSaved();
     } catch (err) {
       setError(err.message);
@@ -216,12 +281,85 @@ function AddSettlement({ members, debts, balances = null, baseCurrency = DEFAULT
             )}
           </div>
 
+          {currencyMode === 'fixed' && (
+            <div className="form-group">
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: '0.84rem', fontWeight: 500 }}>
+                <input
+                  type="checkbox"
+                  checked={convertEnabled}
+                  onChange={e => handleToggleConvert(e.target.checked)}
+                />
+                <span>{t('settle.convertToggle')}</span>
+              </label>
+              {convertEnabled && (
+                <div style={{ marginTop: 8, padding: '8px 10px', borderRadius: 8, background: 'var(--bg-elevated, rgba(255,255,255,0.04))', border: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                    <label className="form-label" style={{ margin: 0, fontSize: '0.78rem', whiteSpace: 'nowrap' }}>
+                      {t('settle.convertTarget')}
+                    </label>
+                    <select
+                      className="form-input"
+                      style={{ width: 'auto', minWidth: 96, padding: '4px 8px', fontSize: '0.82rem' }}
+                      value={targetCurrency}
+                      onChange={e => handleTargetCurrencyChange(e.target.value)}
+                    >
+                      {CURRENCIES.filter(c => c.code !== baseCurrency).map(c => (
+                        <option key={c.code} value={c.code}>{c.code} ({c.symbol.trim()})</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                    <label className="form-label" style={{ margin: 0, fontSize: '0.78rem', whiteSpace: 'nowrap' }}>
+                      {t('currency.exchangeRate')}
+                    </label>
+                    <NumberInput
+                      step="0.000001"
+                      min="0.000001"
+                      placeholder="1.00"
+                      value={exchangeRate}
+                      onChange={e => { setExchangeRate(e.target.value); setRateError(''); }}
+                    />
+                    {adapter?.getExchangeRate && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-xs"
+                        disabled={fetchingRate}
+                        onClick={() => fetchRate(targetCurrency)}
+                        style={{ whiteSpace: 'nowrap' }}
+                      >
+                        {fetchingRate ? t('currency.fetching') : `↻ ${t('currency.fetchRate')}`}
+                      </button>
+                    )}
+                  </div>
+                  {rateError && (
+                    <div style={{ fontSize: '0.75rem', color: 'var(--danger, #e5534b)' }}>{rateError}</div>
+                  )}
+                  {hasValidRate && (
+                    <div style={{ fontSize: '0.76rem', color: 'var(--text-dim)', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
+                      <span>{t('currency.rateHint', { from: baseCurrency, rate: parsedRate, to: targetCurrency })}</span>
+                      {convertedSettlementAmount != null && (
+                        <strong style={{ color: 'var(--text)' }}>
+                          {formatMoney(convertedSettlementAmount, targetCurrency)}
+                        </strong>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
           {fromId && toId && amount && (
             <div style={{ background: 'var(--surface2)', borderRadius: 'var(--radius-sm)', padding: 12, marginBottom: 14 }}>
               <label className="form-label" style={{ fontSize: '0.72rem', marginBottom: 4 }}>{t('settle.preview')}</label>
               <div style={{ fontSize: '0.85rem' }}>
                 <strong>{getMember(fromId)?.name}</strong> → <strong>{getMember(toId)?.name}</strong>{' '}
                 <span style={{ fontWeight: 700 }}>{formatMoney(parseFloat(amount || 0), baseCurrency)}</span>
+                {convertedSettlementAmount != null && (
+                  <span style={{ marginLeft: 6, color: 'var(--text-dim)', fontSize: '0.8rem' }}>
+                    ({t('settle.settledAs', { amount: formatMoney(convertedSettlementAmount, targetCurrency), rate: parsedRate })})
+                  </span>
+                )}
               </div>
             </div>
           )}

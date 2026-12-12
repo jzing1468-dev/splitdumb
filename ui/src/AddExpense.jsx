@@ -53,9 +53,10 @@ function parsePayersForExpense(expense, baseCurrency) {
  *   - AttachmentManager: React component (optional, for server app only)
  *   - attachmentProps: object (optional, passed to AttachmentManager)
  */
-function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, expense, isDuplicate = false, adapter, features = {}, actor, onClose, onSaved, AttachmentManager, attachmentProps }) {
+function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, currencyMode = 'fixed', expense, isDuplicate = false, adapter, features = {}, actor, onClose, onSaved, AttachmentManager, attachmentProps }) {
   const { t } = useI18n();
   const isEditing = !!expense && !isDuplicate;
+  const allowCurrencySwitch = currencyMode === 'variable' || Boolean(expense?.currency && expense.currency !== baseCurrency);
   const [description, setDescription] = useState(expense?.description || '');
   const [currency, setCurrency] = useState(expense?.currency || baseCurrency);
   const [exchangeRate, setExchangeRate] = useState(expense?.exchange_rate != null ? String(expense.exchange_rate) : '');
@@ -916,33 +917,44 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
 
           <div className="form-group">
             <label className="form-label">{t('exp.amount')}{payers.length > 0 ? t('exp.sumOfPayers') : ''}</label>
-            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-              <select
-                className="form-input"
-                aria-label={t('currency.label')}
-                style={{ width: 'auto', minWidth: 94, flexShrink: 0 }}
-                value={currency}
-                onChange={e => handleCurrencyChange(e.target.value)}
-              >
-                {!CURRENCIES.some(c => c.code === currency) && (
-                  <option value={currency}>{currency}</option>
-                )}
-                {CURRENCIES.map(c => (
-                  <option key={c.code} value={c.code}>{c.code} {c.symbol.trim()}</option>
-                ))}
-              </select>
-              <div style={{ flex: 1 }}>
-                {payers.length > 0 ? (
-                  <div className="form-input" style={{ opacity: 0.7, cursor: 'default' }}>
-                    {formatMoney(payers.reduce((s, p) => s + (parseFloat(p.amount) || 0), 0), currency)}
-                  </div>
-                ) : (
-                  <NumberInput step="0.01" min="0.01" placeholder="0.00"
-                    value={amount} onChange={e => setAmount(e.target.value)} />
-                )}
+            {allowCurrencySwitch ? (
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                <select
+                  className="form-input"
+                  aria-label={t('currency.label')}
+                  style={{ width: 'auto', minWidth: 94, flexShrink: 0 }}
+                  value={currency}
+                  onChange={e => handleCurrencyChange(e.target.value)}
+                >
+                  {!CURRENCIES.some(c => c.code === currency) && (
+                    <option value={currency}>{currency}</option>
+                  )}
+                  {CURRENCIES.map(c => (
+                    <option key={c.code} value={c.code}>{c.code} {c.symbol.trim()}</option>
+                  ))}
+                </select>
+                <div style={{ flex: 1 }}>
+                  {payers.length > 0 ? (
+                    <div className="form-input" style={{ opacity: 0.7, cursor: 'default' }}>
+                      {formatMoney(payers.reduce((s, p) => s + (parseFloat(p.amount) || 0), 0), currency)}
+                    </div>
+                  ) : (
+                    <NumberInput step="0.01" min="0.01" placeholder="0.00"
+                      value={amount} onChange={e => setAmount(e.target.value)} />
+                  )}
+                </div>
               </div>
-            </div>
-            {isForeignCurrency && (
+            ) : (
+              payers.length > 0 ? (
+                <div className="form-input" style={{ opacity: 0.7, cursor: 'default' }}>
+                  {formatMoney(payers.reduce((s, p) => s + (parseFloat(p.amount) || 0), 0), baseCurrency)}
+                </div>
+              ) : (
+                <NumberInput step="0.01" min="0.01" placeholder="0.00"
+                  value={amount} onChange={e => setAmount(e.target.value)} />
+              )
+            )}
+            {allowCurrencySwitch && isForeignCurrency && (
               <div style={{ marginTop: 8, padding: '8px 10px', borderRadius: 8, background: 'var(--bg-elevated, rgba(255,255,255,0.04))', border: '1px solid var(--border)' }}>
                 <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                   <label className="form-label" style={{ margin: 0, fontSize: '0.78rem', whiteSpace: 'nowrap' }}>

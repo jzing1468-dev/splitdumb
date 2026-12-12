@@ -29,6 +29,7 @@ function Admin() {
   const [newName, setNewName] = useState('');
   const [newRetention, setNewRetention] = useState('auto_archive');
   const [newDefaultLang, setNewDefaultLang] = useState('zh');
+  const [newCurrencyMode, setNewCurrencyMode] = useState('fixed');
   const [newBaseCurrency, setNewBaseCurrency] = useState(DEFAULT_CURRENCY);
   const [creating, setCreating] = useState(false);
 
@@ -89,11 +90,12 @@ function Admin() {
     setCreating(true);
     setError('');
     try {
-      const created = await api.createGroup(newName.trim(), { retention_mode: newRetention, default_lang: newDefaultLang, base_currency: newBaseCurrency });
+      const created = await api.createGroup(newName.trim(), { retention_mode: newRetention, default_lang: newDefaultLang, base_currency: newBaseCurrency, currency_mode: newCurrencyMode });
       setGroups(prev => [{ ...created, member_count: 0, expense_count: 0 }, ...prev]);
       setNewName('');
       setNewRetention('auto_archive');
       setNewDefaultLang('zh');
+      setNewCurrencyMode('fixed');
       setNewBaseCurrency(DEFAULT_CURRENCY);
       setShowCreate(false);
       setFilterTab('active');
@@ -234,6 +236,18 @@ function Admin() {
               </select>
             </div>
             <div className="form-group">
+              <label className="form-label" htmlFor="admin-currency-mode-select">{t('home.currencyMode')}</label>
+              <select
+                id="admin-currency-mode-select"
+                className="form-input"
+                value={newCurrencyMode}
+                onChange={e => setNewCurrencyMode(e.target.value)}
+              >
+                <option value="fixed">{t('home.currencyModeFixed')}</option>
+                <option value="variable">{t('home.currencyModeVariable')}</option>
+              </select>
+            </div>
+            <div className="form-group">
               <label className="form-label" htmlFor="admin-currency-select">{t('home.baseCurrency')}</label>
               <select
                 id="admin-currency-select"
@@ -335,9 +349,10 @@ function Admin() {
                   )}
                 </div>
 
-                {(!g.invite_enabled || g.roster_locked || g.default_lang === 'zh' || (g.base_currency && g.base_currency !== 'USD')) && (
+                {(!g.invite_enabled || g.roster_locked || g.default_lang === 'zh' || (g.base_currency && g.base_currency !== 'USD') || g.currency_mode === 'variable') && (
                   <div className="admin-group-flags">
                     {g.base_currency && g.base_currency !== 'USD' && <span className="admin-badge">{g.base_currency}</span>}
+                    {g.currency_mode === 'variable' && <span className="admin-badge">{t('admin.currencyModeVariable')}</span>}
                     {g.default_lang === 'zh' && <span className="admin-badge">中文</span>}
                     {!g.invite_enabled && <span className="admin-badge">{t('admin.invitesPaused')}</span>}
                     {g.roster_locked && <span className="admin-badge">{t('admin.rosterLocked')}</span>}
@@ -420,6 +435,27 @@ function Admin() {
                   )}
                 >
                   {managedGroup.default_lang === 'zh' ? t('home.langZh') : t('home.langEn')}
+                </button>
+              </div>
+
+              <div className="admin-manage-row">
+                <div className="admin-manage-info">
+                  <div className="admin-manage-label">{t('admin.currencyModeLabel')}</div>
+                  <div className="admin-manage-sub">
+                    {managedGroup.currency_mode === 'variable' ? t('admin.currencyModeVariableSub') : t('admin.currencyModeFixedSub')}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-xs"
+                  disabled={busyCode === managedGroup.code}
+                  onClick={() => runGroupAction(managedGroup.code, () =>
+                    api.updateGroupSettings(managedGroup.code, {
+                      currency_mode: managedGroup.currency_mode === 'variable' ? 'fixed' : 'variable',
+                    })
+                  )}
+                >
+                  {managedGroup.currency_mode === 'variable' ? t('admin.currencyModeVariable') : t('admin.currencyModeFixed')}
                 </button>
               </div>
 

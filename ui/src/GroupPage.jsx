@@ -675,6 +675,62 @@ function GroupPage({
     ? confirmedPaid / (confirmedPaid + pendingTotal + disputedTotal + outstandingTotal)
     : 1;
   const baseCurrency = group?.base_currency || DEFAULT_CURRENCY;
+  const currencyMode = group?.currency_mode === 'variable' ? 'variable' : 'fixed';
+  const defaultSettleTarget = baseCurrency === DEFAULT_CURRENCY ? 'EUR' : DEFAULT_CURRENCY;
+  const [settleConvertEnabled, setSettleConvertEnabled] = useState(false);
+  const [settleTargetCurrency, setSettleTargetCurrency] = useState(defaultSettleTarget);
+  const [settleExchangeRate, setSettleExchangeRate] = useState('');
+  const [fetchingSettleRate, setFetchingSettleRate] = useState(false);
+  const [settleRateError, setSettleRateError] = useState('');
+  const settleRateReqRef = useRef(0);
+
+  useEffect(() => {
+    setSettleTargetCurrency(prev => (prev === baseCurrency ? (baseCurrency === DEFAULT_CURRENCY ? 'EUR' : DEFAULT_CURRENCY) : prev));
+    setSettleExchangeRate('');
+    setSettleRateError('');
+  }, [baseCurrency]);
+
+  const parsedSettleRate = parseFloat(settleExchangeRate);
+  const hasValidSettleRate = Number.isFinite(parsedSettleRate) && parsedSettleRate > 0;
+  const isSettleConverting = currencyMode === 'fixed' && settleConvertEnabled && settleTargetCurrency !== baseCurrency && hasValidSettleRate;
+
+  const fetchSettleRate = async (toCur) => {
+    if (!adapter?.getExchangeRate || !toCur || toCur === baseCurrency) return;
+    const reqId = ++settleRateReqRef.current;
+    setFetchingSettleRate(true);
+    setSettleRateError('');
+    try {
+      const data = await adapter.getExchangeRate(baseCurrency, toCur);
+      if (reqId !== settleRateReqRef.current) return;
+      if (data?.rate && Number.isFinite(Number(data.rate))) {
+        setSettleExchangeRate(String(Number(data.rate.toFixed(6))));
+      }
+    } catch {
+      if (reqId !== settleRateReqRef.current) return;
+      setSettleRateError(t('currency.rateFetchError'));
+    } finally {
+      if (reqId === settleRateReqRef.current) setFetchingSettleRate(false);
+    }
+  };
+
+  const handleToggleSettleConvert = (checked) => {
+    setSettleConvertEnabled(checked);
+    setSettleRateError('');
+    if (checked && !settleExchangeRate && settleTargetCurrency !== baseCurrency && adapter?.getExchangeRate) {
+      fetchSettleRate(settleTargetCurrency);
+    }
+  };
+
+  const handleSettleTargetChange = (nextCur) => {
+    settleRateReqRef.current += 1;
+    setFetchingSettleRate(false);
+    setSettleTargetCurrency(nextCur);
+    setSettleRateError('');
+    if (nextCur !== baseCurrency && adapter?.getExchangeRate) {
+      fetchSettleRate(nextCur);
+    }
+  };
+
   const fmtMoney = (v) => formatMoney(v, baseCurrency);
   const initialsOf = (name) =>
     (name || '?').trim().split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase() || '?';
@@ -980,7 +1036,13 @@ function GroupPage({
     if (!adapter?.addSettlement) return;
     setError('');
     try {
-      await adapter.addSettlement({ from_id: d.from.id, to_id: d.to.id, amount: d.amount });
+      const payload = { from_id: d.from.id, to_id: d.to.id, amount: d.amount };
+      if (isSettleConverting) {
+        payload.settled_currency = settleTargetCurrency;
+        payload.exchange_rate = parsedSettleRate;
+        payload.settled_amount = Math.round(d.amount * parsedSettleRate * 100) / 100;
+      }
+      await adapter.addSettlement(payload);
       if (onRefresh) onRefresh();
     } catch (err) {
       setError(err.message);
@@ -1997,6 +2059,11 @@ function GroupPage({
                     </div>
                     <div className={`debt-amount ${highlightActor && isYouReceiving ? 'balance-positive' : 'balance-negative'}`}>
                       {highlightActor && isYouReceiving ? '+' : '−'}{fmtMoney(d.amount)}
+                      {isSettleConverting && (
+                        <div style={{ fontSize: '0.72rem', fontWeight: 500, color: 'var(--text-dim)' }}>
+                          ≈ {formatMoney(Math.round(d.amount * parsedSettleRate * 100) / 100, settleTargetCurrency)}
+                        </div>
+                      )}
                     </div>
                   </div>
                   <div className="debt-pay">
@@ -2103,6 +2170,69 @@ function GroupPage({
                 </div>
               ) : (
                 <>
+                  {currencyMode === 'fixed' && allTx.length > 0 && (
+                    <div className="card" style={{ padding: '10px 14px' }}>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: '0.84rem', fontWeight: 500 }}>
+                        <input
+                          type="checkbox"
+                          checked={settleConvertEnabled}
+                          onChange={e => handleToggleSettleConvert(e.target.checked)}
+                        />
+                        <span>{t('settle.convertToggle')}</span>
+                      </label>
+                      {settleConvertEnabled && (
+                        <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                            <label className="form-label" style={{ margin: 0, fontSize: '0.78rem', whiteSpace: 'nowrap' }}>
+                              {t('settle.convertTarget')}
+                            </label>
+                            <select
+                              className="form-input"
+                              style={{ width: 'auto', minWidth: 96, padding: '4px 8px', fontSize: '0.82rem' }}
+                              value={settleTargetCurrency}
+                              onChange={e => handleSettleTargetChange(e.target.value)}
+                            >
+                              {CURRENCIES.filter(c => c.code !== baseCurrency).map(c => (
+                                <option key={c.code} value={c.code}>{c.code} ({c.symbol.trim()})</option>
+                              ))}
+                            </select>
+                            <label className="form-label" style={{ margin: 0, fontSize: '0.78rem', whiteSpace: 'nowrap' }}>
+                              {t('currency.exchangeRate')}
+                            </label>
+                            <input
+                              type="number"
+                              step="0.000001"
+                              min="0.000001"
+                              className="form-input"
+                              style={{ width: 110, padding: '4px 8px', fontSize: '0.82rem' }}
+                              placeholder="1.00"
+                              value={settleExchangeRate}
+                              onChange={e => { setSettleExchangeRate(e.target.value); setSettleRateError(''); }}
+                            />
+                            {adapter?.getExchangeRate && (
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-xs"
+                                style={{ width: 'auto', whiteSpace: 'nowrap' }}
+                                disabled={fetchingSettleRate}
+                                onClick={() => fetchSettleRate(settleTargetCurrency)}
+                              >
+                                {fetchingSettleRate ? t('currency.fetching') : `↻ ${t('currency.fetchRate')}`}
+                              </button>
+                            )}
+                          </div>
+                          {settleRateError && (
+                            <div style={{ fontSize: '0.75rem', color: 'var(--danger, #e5534b)' }}>{settleRateError}</div>
+                          )}
+                          {hasValidSettleRate && (
+                            <div style={{ fontSize: '0.75rem', color: 'var(--text-dim)' }}>
+                              {t('currency.rateHint', { from: baseCurrency, rate: parsedSettleRate, to: settleTargetCurrency })}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
                   {allTx.length > 0 && actor?.id && (
                     <div className="card">
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
@@ -2150,7 +2280,14 @@ function GroupPage({
                                   {t('gp.disputedBadge')}
                                 </span>
                               </div>
-                              <div style={{ fontSize: '0.82rem', color: 'var(--text-dim)' }}>{fmtMoney(s.amount)}</div>
+                              <div style={{ fontSize: '0.82rem', color: 'var(--text-dim)' }}>
+                                {fmtMoney(s.amount)}
+                                {s.settled_currency && s.settled_amount != null && (
+                                  <span style={{ marginLeft: 6, fontSize: '0.75rem' }}>
+                                    · {t('settle.settledAs', { amount: formatMoney(s.settled_amount, s.settled_currency), rate: s.exchange_rate })}
+                                  </span>
+                                )}
+                              </div>
                               {atts.length > 0 && (
                                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
                                   {atts.map(a => (
@@ -2232,7 +2369,14 @@ function GroupPage({
                                   {t('gp.unconfirmedBadge')}
                                 </span>
                               </div>
-                              <div style={{ fontSize: '0.82rem', color: 'var(--text-dim)' }}>{fmtMoney(s.amount)}</div>
+                              <div style={{ fontSize: '0.82rem', color: 'var(--text-dim)' }}>
+                                {fmtMoney(s.amount)}
+                                {s.settled_currency && s.settled_amount != null && (
+                                  <span style={{ marginLeft: 6, fontSize: '0.75rem' }}>
+                                    · {t('settle.settledAs', { amount: formatMoney(s.settled_amount, s.settled_currency), rate: s.exchange_rate })}
+                                  </span>
+                                )}
+                              </div>
                               {atts.length > 0 && (
                                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
                                   {atts.map(a => (
@@ -2310,7 +2454,14 @@ function GroupPage({
                         <div key={s.id} className="settlement-item" style={{ flexWrap: 'wrap', gap: 8 }}>
                           <div style={{ flex: 1, minWidth: 160 }}>
                             <div style={{ fontWeight: 600, fontSize: '0.9rem' }}>{fromName} → {toName}</div>
-                            <div style={{ fontSize: '0.82rem', color: 'var(--text-dim)' }}>{fmtMoney(s.amount)}</div>
+                            <div style={{ fontSize: '0.82rem', color: 'var(--text-dim)' }}>
+                              {fmtMoney(s.amount)}
+                              {s.settled_currency && s.settled_amount != null && (
+                                <span style={{ marginLeft: 6, fontSize: '0.75rem' }}>
+                                  · {t('settle.settledAs', { amount: formatMoney(s.settled_amount, s.settled_currency), rate: s.exchange_rate })}
+                                </span>
+                              )}
+                            </div>
                             {atts.length > 0 && (
                               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
                                 {atts.map(a => (
@@ -2741,6 +2892,7 @@ function GroupPage({
           members={members}
           subgroups={subgroups}
           baseCurrency={baseCurrency}
+          currencyMode={currencyMode}
           expense={editingExpense || (duplicateExpenseId ? expenses?.find(e => e.id === duplicateExpenseId) : null)}
           isDuplicate={Boolean(duplicateExpenseId && !editingExpenseId)}
           adapter={adapter}
@@ -2938,6 +3090,9 @@ function GroupPage({
           debts={transactions || []}
           balances={balances}
           baseCurrency={baseCurrency}
+          currencyMode={currencyMode}
+          initialConvertCurrency={isSettleConverting ? settleTargetCurrency : null}
+          initialConvertRate={isSettleConverting ? settleExchangeRate : ''}
           adapter={adapter}
           actor={actor}
           onClose={() => setShowAddSettlement(false)}
@@ -2997,6 +3152,30 @@ function GroupPage({
                   }}
                 >
                   {group?.default_lang === 'zh' ? t('home.langZh') : t('home.langEn')}
+                </button>
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: '0.88rem' }}>{t('admin.currencyModeLabel')}</div>
+                  <div style={{ fontSize: '0.76rem', color: 'var(--text-dim)' }}>
+                    {currencyMode === 'variable' ? t('admin.currencyModeVariableSub') : t('admin.currencyModeFixedSub')}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-xs"
+                  style={{ width: 'auto' }}
+                  disabled={accessBusy}
+                  onClick={async () => {
+                    setAccessBusy(true);
+                    const next = currencyMode === 'variable' ? 'fixed' : 'variable';
+                    try { await adapter.updateGroupSettings({ currency_mode: next }); if (onRefresh) onRefresh(); }
+                    catch (err) { setError(err.message); }
+                    finally { setAccessBusy(false); }
+                  }}
+                >
+                  {currencyMode === 'variable' ? t('admin.currencyModeVariable') : t('admin.currencyModeFixed')}
                 </button>
               </div>
 

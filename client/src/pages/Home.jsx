@@ -9,6 +9,7 @@ function Home() {
   const [groupName, setGroupName] = useState('');
   const [retentionMode, setRetentionMode] = useState('auto_archive');
   const [defaultLang, setDefaultLang] = useState('zh');
+  const [currencyMode, setCurrencyMode] = useState('fixed');
   const [baseCurrency, setBaseCurrency] = useState(DEFAULT_CURRENCY);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState('');
@@ -49,7 +50,7 @@ function Home() {
     setCreating(true);
     setError('');
     try {
-      const group = await api.createGroup(groupName.trim(), { retention_mode: retentionMode, default_lang: defaultLang, base_currency: baseCurrency });
+      const group = await api.createGroup(groupName.trim(), { retention_mode: retentionMode, default_lang: defaultLang, base_currency: baseCurrency, currency_mode: currencyMode });
       navigate(`/splitdumb/group/${group.code}`);
     } catch (err) { setError(err.message); }
     finally { setCreating(false); }
@@ -93,6 +94,18 @@ function Home() {
               >
                 <option value="en">{t('home.langEn')}</option>
                 <option value="zh">{t('home.langZh')}</option>
+              </select>
+            </div>
+            <div className="form-group">
+              <label className="form-label" htmlFor="home-currency-mode-select">{t('home.currencyMode')}</label>
+              <select
+                id="home-currency-mode-select"
+                className="form-input"
+                value={currencyMode}
+                onChange={e => setCurrencyMode(e.target.value)}
+              >
+                <option value="fixed">{t('home.currencyModeFixed')}</option>
+                <option value="variable">{t('home.currencyModeVariable')}</option>
               </select>
             </div>
             <div className="form-group">

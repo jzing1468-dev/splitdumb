@@ -232,6 +232,7 @@ function sanitizeGroup(group, { isAdmin = false, canDelete = false, ownerUsernam
     retention_mode: group.retention_mode || 'auto_archive',
     default_lang: group.default_lang || 'en',
     base_currency: group.base_currency || DEFAULT_CURRENCY,
+    currency_mode: group.currency_mode === 'variable' ? 'variable' : 'fixed',
     last_activity_at: normalizeDbTime(group.last_activity_at || group.created_at),
     archived_at: normalizeDbTime(group.archived_at ?? null),
     is_archived: isGroupArchived(group),
@@ -658,7 +659,7 @@ app.get('/api/v1/groups/:code/audit', (req, res) => {
 // ==================== GROUP ROUTES ====================
 
 app.post('/api/v1/groups', requireAdminCapable, (req, res) => {
-  const { name, retention_mode: retentionMode, default_lang: defaultLang, base_currency: baseCurrency } = req.body;
+  const { name, retention_mode: retentionMode, default_lang: defaultLang, base_currency: baseCurrency, currency_mode: currencyMode } = req.body;
   if (!name || typeof name !== 'string' || name.trim().length === 0 || name.trim().length > 50) {
     return res.status(400).json({ error: 'Group name must be 1-50 characters' });
   }
@@ -675,6 +676,10 @@ app.post('/api/v1/groups', requireAdminCapable, (req, res) => {
   if (currencyErr) {
     return res.status(400).json({ error: currencyErr });
   }
+  const resolvedCurrencyMode = currencyMode === undefined ? 'fixed' : currencyMode;
+  if (!['fixed', 'variable'].includes(resolvedCurrencyMode)) {
+    return res.status(400).json({ error: 'currency_mode must be fixed or variable' });
+  }
   const id = uuidv4();
   const code = generateUniqueCode();
   const inviteToken = crypto.randomBytes(16).toString('base64url');
@@ -684,8 +689,8 @@ app.post('/api/v1/groups', requireAdminCapable, (req, res) => {
   const ownerUsername = req.user.username;
   try {
     runOnce(
-      'INSERT INTO groups (id, name, code, admin_token, invite_token, invite_enabled, access_version, roster_locked, retention_mode, default_lang, base_currency, last_activity_at) VALUES (?, ?, ?, ?, ?, 1, 1, 0, ?, ?, ?, ?)',
-      id, name.trim(), code, adminToken, inviteToken, resolvedRetention, resolvedLang, resolvedCurrency, now
+      'INSERT INTO groups (id, name, code, admin_token, invite_token, invite_enabled, access_version, roster_locked, retention_mode, default_lang, base_currency, currency_mode, last_activity_at) VALUES (?, ?, ?, ?, ?, 1, 1, 0, ?, ?, ?, ?, ?)',
+      id, name.trim(), code, adminToken, inviteToken, resolvedRetention, resolvedLang, resolvedCurrency, resolvedCurrencyMode, now
     );
     runOnce(
       "INSERT INTO group_admins (group_id, username, role, added_by) VALUES (?, ?, 'owner', ?)",
@@ -693,7 +698,7 @@ app.post('/api/v1/groups', requireAdminCapable, (req, res) => {
     );
     saveDb();
     const group = getOnce('SELECT * FROM groups WHERE id = ?', id);
-    auditLog(req, 'create', 'group', id, { name: name.trim(), code, retention_mode: resolvedRetention, default_lang: resolvedLang, base_currency: resolvedCurrency, owner: ownerUsername });
+    auditLog(req, 'create', 'group', id, { name: name.trim(), code, retention_mode: resolvedRetention, default_lang: resolvedLang, base_currency: resolvedCurrency, currency_mode: resolvedCurrencyMode, owner: ownerUsername });
     res.status(201).json(sanitizeGroup(group, { isAdmin: true, canDelete: true, ownerUsername }));
   } catch (err) {
     console.error(err);
@@ -825,8 +830,8 @@ app.patch('/api/v1/groups/:code', async (req, res) => {
 
 app.patch('/api/v1/groups/:code/settings', requireGroupManager, (req, res) => {
   const group = req.group;
-  const { retention_mode, invite_enabled, roster_locked, default_lang, base_currency } = req.body || {};
-  if (retention_mode === undefined && invite_enabled === undefined && roster_locked === undefined && default_lang === undefined && base_currency === undefined) {
+  const { retention_mode, invite_enabled, roster_locked, default_lang, base_currency, currency_mode } = req.body || {};
+  if (retention_mode === undefined && invite_enabled === undefined && roster_locked === undefined && default_lang === undefined && base_currency === undefined && currency_mode === undefined) {
     return res.status(400).json({ error: 'No settings to update' });
   }
   const sets = [];
@@ -857,6 +862,14 @@ app.patch('/api/v1/groups/:code/settings', requireGroupManager, (req, res) => {
     sets.push('base_currency = ?');
     values.push(normCurrency);
     changes.base_currency = normCurrency;
+  }
+  if (currency_mode !== undefined) {
+    if (!['fixed', 'variable'].includes(currency_mode)) {
+      return res.status(400).json({ error: 'currency_mode must be fixed or variable' });
+    }
+    sets.push('currency_mode = ?');
+    values.push(currency_mode);
+    changes.currency_mode = currency_mode;
   }
   if (invite_enabled !== undefined) {
     if (typeof invite_enabled !== 'boolean') {
@@ -1279,6 +1292,9 @@ app.post('/api/v1/groups/:code/expenses', async (req, res) => {
     group.base_currency || DEFAULT_CURRENCY
   );
   if (resolvedMoney.error) return res.status(400).json({ error: resolvedMoney.error });
+  if (resolvedMoney.currency && (group.currency_mode || 'fixed') !== 'variable') {
+    return res.status(400).json({ error: 'Foreign currency expenses require variable currency mode' });
+  }
   const roundedAmount = resolvedMoney.amount;
   if (!payer_id) return res.status(400).json({ error: 'Payer is required' });
 
@@ -1431,6 +1447,9 @@ app.patch('/api/v1/groups/:code/expenses/:id', async (req, res) => {
       groupCurrency
     );
     if (resolvedMoney.error) return res.status(400).json({ error: resolvedMoney.error });
+    if (resolvedMoney.currency && (group.currency_mode || 'fixed') !== 'variable' && currency !== undefined) {
+      return res.status(400).json({ error: 'Foreign currency expenses require variable currency mode' });
+    }
     newAmount = resolvedMoney.amount;
     updates.push('amount = ?', 'currency = ?', 'original_amount = ?', 'exchange_rate = ?');
     values.push(resolvedMoney.amount, resolvedMoney.currency, resolvedMoney.original_amount, resolvedMoney.exchange_rate);
@@ -1747,11 +1766,33 @@ app.post('/api/v1/groups/:code/settlements', async (req, res) => {
   if (!group) return res.status(404).json({ error: 'Group not found' });
   const auth = await requireActorOrAdmin(req, group);
   if (!auth.ok) return res.status(401).json({ error: auth.error });
-  const { from_id, to_id, amount } = req.body;
+  const { from_id, to_id, amount, settled_currency, settled_amount, exchange_rate } = req.body;
+  const baseCur = group.base_currency || DEFAULT_CURRENCY;
 
   if (!from_id || !to_id) return res.status(400).json({ error: 'from_id and to_id are required' });
   if (from_id === to_id) return res.status(400).json({ error: 'Cannot settle with yourself' });
-  if (!amount || amount <= 0) return res.status(400).json({ error: 'Amount must be greater than $0' });
+  if (typeof amount !== 'number' || !Number.isFinite(amount) || amount <= 0) return res.status(400).json({ error: 'Amount must be greater than 0' });
+
+  let resolvedSettledCurrency = null;
+  let resolvedSettledAmount = null;
+  let resolvedSettledRate = null;
+  if (settled_currency !== undefined && settled_currency !== null && String(settled_currency).trim() !== '') {
+    const normSettled = normalizeCurrencyCode(settled_currency);
+    const curErr = validateCurrency(normSettled);
+    if (curErr) return res.status(400).json({ error: curErr });
+    if (normSettled !== baseCur) {
+      const rateErr = validateExchangeRate(exchange_rate);
+      if (rateErr) return res.status(400).json({ error: rateErr });
+      const computedSettled = Math.round(amount * exchange_rate * 100) / 100;
+      const candidateAmt = settled_amount !== undefined && settled_amount !== null ? Number(settled_amount) : computedSettled;
+      if (!Number.isFinite(candidateAmt) || candidateAmt <= 0) {
+        return res.status(400).json({ error: 'Converted settlement amount must be greater than 0' });
+      }
+      resolvedSettledCurrency = normSettled;
+      resolvedSettledAmount = Math.round(candidateAmt * 100) / 100;
+      resolvedSettledRate = exchange_rate;
+    }
+  }
 
   const fromMember = prepare('SELECT id, name FROM members WHERE id = ? AND group_id = ?').get(from_id, group.id);
   const toMember = prepare('SELECT id, name FROM members WHERE id = ? AND group_id = ?').get(to_id, group.id);
@@ -1762,18 +1803,20 @@ app.post('/api/v1/groups/:code/settlements', async (req, res) => {
     .filter(t => t.from.id === from_id && t.to.id === to_id)
     .reduce((sum, t) => sum + t.amount, 0);
   if (outstandingFromTo > 0 && amount > outstandingFromTo + 0.01) {
-    return res.status(400).json({ error: `Amount exceeds what ${fromMember.name} owes ${toMember.name} ($${outstandingFromTo.toFixed(2)})` });
+    return res.status(400).json({ error: `Amount exceeds what ${fromMember.name} owes ${toMember.name} (${formatMoney(outstandingFromTo, baseCur)})` });
   }
 
   const id = uuidv4();
+  const roundedBaseAmt = Math.round(amount * 100) / 100;
   try {
-    prepare('INSERT INTO settlements (id, group_id, from_id, to_id, amount) VALUES (?, ?, ?, ?, ?)')
-      .run(id, group.id, from_id, to_id, Math.round(amount * 100) / 100);
+    prepare('INSERT INTO settlements (id, group_id, from_id, to_id, amount, settled_currency, settled_amount, exchange_rate) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(id, group.id, from_id, to_id, roundedBaseAmt, resolvedSettledCurrency, resolvedSettledAmount, resolvedSettledRate);
     saveDb();
     auditLog(req, 'create', 'settlement', id, {
       from: fromMember.name,
       to: toMember.name,
-      amount: Math.round(amount * 100) / 100
+      amount: roundedBaseAmt,
+      ...(resolvedSettledCurrency ? { settled_currency: resolvedSettledCurrency, settled_amount: resolvedSettledAmount, exchange_rate: resolvedSettledRate } : {}),
     });
     const settlement = prepare(
       'SELECT s.*, m1.name as from_name, m2.name as to_name FROM settlements s JOIN members m1 ON s.from_id = m1.id JOIN members m2 ON s.to_id = m2.id WHERE s.id = ?'

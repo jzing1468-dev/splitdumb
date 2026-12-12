@@ -54,21 +54,27 @@ test('group base_currency defaults to USD, can be set on create and updated via 
   const g1 = await req('POST', '/api/v1/groups', { body: { name: 'Default Group' } });
   assert.equal(g1.status, 201);
   assert.equal(g1.json.base_currency, 'USD');
+  assert.equal(g1.json.currency_mode, 'fixed');
 
-  const g2 = await req('POST', '/api/v1/groups', { body: { name: 'Euro Trip', base_currency: 'eur' } });
+  const g2 = await req('POST', '/api/v1/groups', { body: { name: 'Euro Trip', base_currency: 'eur', currency_mode: 'variable' } });
   assert.equal(g2.status, 201);
   assert.equal(g2.json.base_currency, 'EUR');
+  assert.equal(g2.json.currency_mode, 'variable');
 
   const patchBad = await req('PATCH', `/api/v1/groups/${g2.json.code}/settings`, { body: { base_currency: '12' } });
   assert.equal(patchBad.status, 400);
 
-  const patchOk = await req('PATCH', `/api/v1/groups/${g2.json.code}/settings`, { body: { base_currency: 'GBP' } });
+  const patchBadMode = await req('PATCH', `/api/v1/groups/${g2.json.code}/settings`, { body: { currency_mode: 'floating' } });
+  assert.equal(patchBadMode.status, 400);
+
+  const patchOk = await req('PATCH', `/api/v1/groups/${g2.json.code}/settings`, { body: { base_currency: 'GBP', currency_mode: 'fixed' } });
   assert.equal(patchOk.status, 200);
   assert.equal(patchOk.json.base_currency, 'GBP');
+  assert.equal(patchOk.json.currency_mode, 'fixed');
 });
 
 test('foreign currency expense converts into group base currency and clears when switched back', async () => {
-  const g = await req('POST', '/api/v1/groups', { body: { name: 'Tokyo Trip', base_currency: 'USD' } });
+  const g = await req('POST', '/api/v1/groups', { body: { name: 'Tokyo Trip', base_currency: 'USD', currency_mode: 'variable' } });
   assert.equal(g.status, 201);
   const code = g.json.code;
 
@@ -163,7 +169,7 @@ test('exchange-rate endpoint requires auth, validates currency codes, and handle
 });
 
 test('foreign multi-payer expense and unrelated PATCH preserve currency fields and format payer display', async () => {
-  const g = await req('POST', '/api/v1/groups', { body: { name: 'Europe Multi-Payer', base_currency: 'EUR' } });
+  const g = await req('POST', '/api/v1/groups', { body: { name: 'Europe Multi-Payer', base_currency: 'EUR', currency_mode: 'variable' } });
   const code = g.json.code;
   const alice = (await req('POST', `/api/v1/groups/${code}/members`, { body: { name: 'Alice' } })).json;
   const bob = (await req('POST', `/api/v1/groups/${code}/members`, { body: { name: 'Bob' } })).json;
@@ -205,4 +211,64 @@ test('foreign multi-payer expense and unrelated PATCH preserve currency fields a
   const groupRes = await req('GET', `/api/v1/groups/${code}`);
   assert.equal(groupRes.status, 200);
   assert.match(groupRes.json.expenses[0].payer_name, /€57\.50/);
+});
+
+test('fixed currency mode rejects foreign expenses and supports auditable settlement conversion', async () => {
+  const g = await req('POST', '/api/v1/groups', { body: { name: 'Japan Fixed JPY', base_currency: 'JPY', currency_mode: 'fixed' } });
+  assert.equal(g.status, 201);
+  const code = g.json.code;
+  const alice = (await req('POST', `/api/v1/groups/${code}/members`, { body: { name: 'Alice' } })).json;
+  const bob = (await req('POST', `/api/v1/groups/${code}/members`, { body: { name: 'Bob' } })).json;
+
+  // Foreign expense rejected in fixed mode
+  const rejected = await req('POST', `/api/v1/groups/${code}/expenses`, {
+    headers: { 'x-member-id': alice.id },
+    body: {
+      description: 'USD Coffee',
+      currency: 'USD',
+      original_amount: 10,
+      exchange_rate: 150,
+      amount: 1500,
+      payer_id: alice.id,
+      split_type: 'equal',
+    },
+  });
+  assert.equal(rejected.status, 400);
+
+  // JPY expense accepted
+  const exp = await req('POST', `/api/v1/groups/${code}/expenses`, {
+    headers: { 'x-member-id': alice.id },
+    body: {
+      description: 'Ryokan',
+      amount: 30000,
+      payer_id: alice.id,
+      split_type: 'equal',
+    },
+  });
+  assert.equal(exp.status, 201);
+
+  // Bob settles 15000 JPY converted to USD @ 0.0067 = $100.50
+  const settled = await req('POST', `/api/v1/groups/${code}/settlements`, {
+    headers: { 'x-member-id': bob.id },
+    body: {
+      from_id: bob.id,
+      to_id: alice.id,
+      amount: 15000,
+      settled_currency: 'USD',
+      exchange_rate: 0.0067,
+      settled_amount: 100.5,
+    },
+  });
+  assert.equal(settled.status, 201);
+  assert.equal(settled.json.amount, 15000);
+  assert.equal(settled.json.settled_currency, 'USD');
+  assert.equal(settled.json.settled_amount, 100.5);
+  assert.equal(settled.json.exchange_rate, 0.0067);
+
+  // Group debts are now settled to 0 and settlement metadata is returned
+  const groupRes = await req('GET', `/api/v1/groups/${code}`);
+  assert.equal(groupRes.status, 200);
+  assert.equal(groupRes.json.simplifiedDebts.length, 0);
+  assert.equal(groupRes.json.settlements[0].settled_currency, 'USD');
+  assert.equal(groupRes.json.settlements[0].settled_amount, 100.5);
 });
