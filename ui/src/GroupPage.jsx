@@ -2164,6 +2164,22 @@ function GroupPage({
                     {t('gp.tabSettleFlow')}
                   </button>
                 </div>
+                {(currencyMode === 'variable' || baseCurrency !== DEFAULT_CURRENCY) && (
+                  <span
+                    style={{
+                      fontSize: '0.74rem',
+                      fontWeight: 600,
+                      color: 'var(--text-dim)',
+                      background: 'var(--surface2)',
+                      border: '1px solid var(--border)',
+                      borderRadius: '999px',
+                      padding: '3px 10px',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {t('settle.currencyBadge', { currency: baseCurrency })}
+                  </span>
+                )}
               </div>
 
               {settleSub === 'flow' ? (

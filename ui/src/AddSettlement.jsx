@@ -265,7 +265,9 @@ function AddSettlement({ members, debts, balances = null, baseCurrency = DEFAULT
           )}
 
           <div className="form-group">
-            <label className="form-label">{t('settle.amount')}</label>
+            <label className="form-label">
+              {t('settle.amount')}{(currencyMode === 'variable' || baseCurrency !== DEFAULT_CURRENCY) ? ` (${baseCurrency})` : ''}
+            </label>
             <NumberInput step="0.01" min="0.01" placeholder="0.00"
               value={amount} onChange={e => setAmount(e.target.value)} />
             {outstanding > 0 ? (
