@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { api, AUTH_SERVICE } from '../api';
 import { copyText, ConfirmDialog, useI18n } from '@splitdumb/ui';
+import { CURRENCIES, DEFAULT_CURRENCY } from '@splitdumb/core/currencies';
 
 function formatShortDate(iso, lang) {
   if (!iso) return '';
@@ -28,6 +29,7 @@ function Admin() {
   const [newName, setNewName] = useState('');
   const [newRetention, setNewRetention] = useState('auto_archive');
   const [newDefaultLang, setNewDefaultLang] = useState('zh');
+  const [newBaseCurrency, setNewBaseCurrency] = useState(DEFAULT_CURRENCY);
   const [creating, setCreating] = useState(false);
 
   // Manage modal & confirm dialog
@@ -87,11 +89,12 @@ function Admin() {
     setCreating(true);
     setError('');
     try {
-      const created = await api.createGroup(newName.trim(), { retention_mode: newRetention, default_lang: newDefaultLang });
+      const created = await api.createGroup(newName.trim(), { retention_mode: newRetention, default_lang: newDefaultLang, base_currency: newBaseCurrency });
       setGroups(prev => [{ ...created, member_count: 0, expense_count: 0 }, ...prev]);
       setNewName('');
       setNewRetention('auto_archive');
       setNewDefaultLang('zh');
+      setNewBaseCurrency(DEFAULT_CURRENCY);
       setShowCreate(false);
       setFilterTab('active');
     } catch (err) {
@@ -230,6 +233,19 @@ function Admin() {
                 <option value="zh">{t('home.langZh')}</option>
               </select>
             </div>
+            <div className="form-group">
+              <label className="form-label" htmlFor="admin-currency-select">{t('home.baseCurrency')}</label>
+              <select
+                id="admin-currency-select"
+                className="form-input"
+                value={newBaseCurrency}
+                onChange={e => setNewBaseCurrency(e.target.value)}
+              >
+                {CURRENCIES.map(c => (
+                  <option key={c.code} value={c.code}>{c.code} ({c.symbol.trim()}) — {c.name}</option>
+                ))}
+              </select>
+            </div>
             <div className="admin-create-actions">
               <button type="button" className="btn btn-secondary btn-sm" onClick={() => setShowCreate(false)}>
                 {t('common.cancel')}
@@ -319,8 +335,9 @@ function Admin() {
                   )}
                 </div>
 
-                {(!g.invite_enabled || g.roster_locked || g.default_lang === 'zh') && (
+                {(!g.invite_enabled || g.roster_locked || g.default_lang === 'zh' || (g.base_currency && g.base_currency !== 'USD')) && (
                   <div className="admin-group-flags">
+                    {g.base_currency && g.base_currency !== 'USD' && <span className="admin-badge">{g.base_currency}</span>}
                     {g.default_lang === 'zh' && <span className="admin-badge">中文</span>}
                     {!g.invite_enabled && <span className="admin-badge">{t('admin.invitesPaused')}</span>}
                     {g.roster_locked && <span className="admin-badge">{t('admin.rosterLocked')}</span>}
@@ -404,6 +421,44 @@ function Admin() {
                 >
                   {managedGroup.default_lang === 'zh' ? t('home.langZh') : t('home.langEn')}
                 </button>
+              </div>
+
+              <div className="admin-manage-row">
+                <div className="admin-manage-info">
+                  <div className="admin-manage-label">{t('admin.baseCurrencyLabel')}</div>
+                  <div className="admin-manage-sub">{t('admin.baseCurrencySub')}</div>
+                </div>
+                <select
+                  className="form-input"
+                  style={{ width: 'auto', minWidth: 96, padding: '4px 8px', fontSize: '0.82rem' }}
+                  disabled={busyCode === managedGroup.code}
+                  value={managedGroup.base_currency || DEFAULT_CURRENCY}
+                  onChange={(e) => {
+                    const nextCur = e.target.value;
+                    const prevCur = managedGroup.base_currency || DEFAULT_CURRENCY;
+                    if (nextCur === prevCur) return;
+                    const applyChange = () => runGroupAction(managedGroup.code, () =>
+                      api.updateGroupSettings(managedGroup.code, { base_currency: nextCur })
+                    );
+                    if ((managedGroup.expense_count || 0) > 0) {
+                      setConfirmState({
+                        title: t('admin.baseCurrencyConfirmTitle'),
+                        message: t('admin.baseCurrencyConfirmMsg', { from: prevCur, to: nextCur }),
+                        confirmLabel: t('common.confirm'),
+                        action: applyChange,
+                      });
+                    } else {
+                      applyChange();
+                    }
+                  }}
+                >
+                  {!CURRENCIES.some(c => c.code === (managedGroup.base_currency || DEFAULT_CURRENCY)) && (
+                    <option value={managedGroup.base_currency || DEFAULT_CURRENCY}>{managedGroup.base_currency || DEFAULT_CURRENCY}</option>
+                  )}
+                  {CURRENCIES.map(c => (
+                    <option key={c.code} value={c.code}>{c.code} ({c.symbol.trim()})</option>
+                  ))}
+                </select>
               </div>
 
               <div className="admin-manage-row">

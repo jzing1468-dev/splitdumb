@@ -159,6 +159,7 @@ function Group() {
     deleteGroup: async () => api.deleteGroup(code),
     updateGroup: async (data) => api.updateGroup(code, data),
     updateGroupSettings: async (data) => api.updateGroupSettings(code, data),
+    getExchangeRate: async (from, to) => api.getExchangeRate(from, to),
     archiveGroup: async () => api.archiveGroup(code),
     reopenGroup: async () => api.reopenGroup(code),
     rotateInvite: async () => api.rotateInvite(code),

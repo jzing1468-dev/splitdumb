@@ -21,6 +21,7 @@ const SCHEMA = `
     roster_locked INTEGER NOT NULL DEFAULT 0,
     retention_mode TEXT NOT NULL DEFAULT 'auto_archive',
     default_lang TEXT NOT NULL DEFAULT 'en',
+    base_currency TEXT NOT NULL DEFAULT 'USD',
     last_activity_at TEXT,
     archived_at TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -309,6 +310,15 @@ async function init() {
   try {
     db.run('ALTER TABLE expenses ADD COLUMN subgroup_data TEXT');
   } catch (e) { /* Column already exists */ }
+  try {
+    db.run('ALTER TABLE expenses ADD COLUMN currency TEXT');
+  } catch (e) { /* Column already exists */ }
+  try {
+    db.run('ALTER TABLE expenses ADD COLUMN original_amount REAL');
+  } catch (e) { /* Column already exists */ }
+  try {
+    db.run('ALTER TABLE expenses ADD COLUMN exchange_rate REAL');
+  } catch (e) { /* Column already exists */ }
 
   // Migration: add profile columns to members for payment methods
   try {
@@ -435,6 +445,7 @@ async function init() {
     ['roster_locked', 'INTEGER NOT NULL DEFAULT 0'],
     ['retention_mode', "TEXT NOT NULL DEFAULT 'auto_archive'"],
     ['default_lang', "TEXT NOT NULL DEFAULT 'en'"],
+    ['base_currency', "TEXT NOT NULL DEFAULT 'USD'"],
     ['last_activity_at', 'TEXT'],
     ['archived_at', 'TEXT'],
   ];
@@ -445,10 +456,10 @@ async function init() {
     } catch (e) { /* Column already exists */ }
   }
 
-  // Backfill invite_token, last_activity_at, retention_mode, and default_lang on existing rows
+  // Backfill invite_token, last_activity_at, retention_mode, default_lang, and base_currency on existing rows
   {
     const nowIso = new Date().toISOString();
-    const stmt = db.prepare('SELECT id, invite_token, last_activity_at, retention_mode, default_lang FROM groups WHERE invite_token IS NULL OR last_activity_at IS NULL OR retention_mode IS NULL OR default_lang IS NULL');
+    const stmt = db.prepare('SELECT id, invite_token, last_activity_at, retention_mode, default_lang, base_currency FROM groups WHERE invite_token IS NULL OR last_activity_at IS NULL OR retention_mode IS NULL OR default_lang IS NULL OR base_currency IS NULL');
     const toBackfill = [];
     while (stmt.step()) toBackfill.push(stmt.getAsObject());
     stmt.free();
@@ -457,8 +468,9 @@ async function init() {
       const nextActivity = row.last_activity_at || nowIso;
       const nextRetention = row.retention_mode || 'auto_archive';
       const nextLang = row.default_lang || 'en';
-      const u = db.prepare('UPDATE groups SET invite_token = ?, last_activity_at = ?, retention_mode = ?, default_lang = ? WHERE id = ?');
-      u.bind([nextToken, nextActivity, nextRetention, nextLang, row.id]);
+      const nextCurrency = row.base_currency || 'USD';
+      const u = db.prepare('UPDATE groups SET invite_token = ?, last_activity_at = ?, retention_mode = ?, default_lang = ?, base_currency = ? WHERE id = ?');
+      u.bind([nextToken, nextActivity, nextRetention, nextLang, nextCurrency, row.id]);
       u.step();
       u.free();
       markDirty();

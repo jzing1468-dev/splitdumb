@@ -12,7 +12,8 @@ const { init: initDb, prepare, exec: execDb, saveDb, markDirty } = require('./db
 const { calculateSplits, buildNightsData, applySubgroupHeads, CATEGORIES } = require('./splitCalc');
 const { calculateSimplifiedDebts, nameToColor, nextColorForGroup, validateNote, validateNotePatch,
   validateStay, validateTravelPlan, validateList, validateListPatch, validateListItem, validateListItemPatch,
-  validateSubgroup,
+  validateSubgroup, validateCurrency, validateExchangeRate,
+  DEFAULT_CURRENCY, normalizeCurrencyCode, formatMoney,
   LIST_KINDS, TRAVEL_STATUSES } = require('@splitdumb/core');
 const multer = require('multer');
 const crypto = require('crypto');
@@ -138,6 +139,7 @@ function createRateLimiter({ windowMs, max }) {
 
 const missingGroupLimiter = createRateLimiter({ windowMs: 5 * 60 * 1000, max: 30 });
 const uploadLimiter = createRateLimiter({ windowMs: 10 * 60 * 1000, max: 30 });
+const exchangeRateLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 60 });
 const inviteLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000,
   max: Math.max(1, Number(process.env.INVITE_RATE_LIMIT) || 20),
@@ -229,6 +231,7 @@ function sanitizeGroup(group, { isAdmin = false, canDelete = false, ownerUsernam
     roster_locked: Boolean(group.roster_locked),
     retention_mode: group.retention_mode || 'auto_archive',
     default_lang: group.default_lang || 'en',
+    base_currency: group.base_currency || DEFAULT_CURRENCY,
     last_activity_at: normalizeDbTime(group.last_activity_at || group.created_at),
     archived_at: normalizeDbTime(group.archived_at ?? null),
     is_archived: isGroupArchived(group),
@@ -463,6 +466,68 @@ function calculateSimplifiedDebtsFromDb(groupId, { includePending = true } = {})
 
 // Admin middleware is now requireAdmin (from auth.js) — session cookie only, no per-group tokens
 
+// ==================== EXCHANGE RATE LOOKUP ====================
+const exchangeRateCache = new Map(); // key: "FROM" -> { rates, fetchedAt, expiresAt }
+const EXCHANGE_RATE_TTL_MS = 60 * 60 * 1000;
+const EXCHANGE_RATE_MAX_CACHE = 50;
+
+app.get('/api/v1/exchange-rate', async (req, res) => {
+  const sessionUser = await getSessionUser(req);
+  if (!sessionUser) {
+    const cookies = parseCookies(req.headers.cookie);
+    const accessMap = await verifyGroupAccessCookie(cookies[ACCESS_COOKIE_NAME]);
+    if (!accessMap || Object.keys(accessMap).length === 0) {
+      return res.status(401).json({ error: 'Group access required', code: 'GROUP_ACCESS_REQUIRED' });
+    }
+  }
+  const clientIp = getClientIp(req);
+  if (exchangeRateLimiter.isLimited(clientIp)) {
+    return res.status(429).json({ error: 'Too many exchange rate requests. Please try again shortly.' });
+  }
+
+  const from = normalizeCurrencyCode(req.query.from);
+  const to = normalizeCurrencyCode(req.query.to);
+  const fromErr = validateCurrency(from);
+  if (fromErr) return res.status(400).json({ error: `Invalid "from" currency: ${fromErr}` });
+  const toErr = validateCurrency(to);
+  if (toErr) return res.status(400).json({ error: `Invalid "to" currency: ${toErr}` });
+  if (from === to) {
+    return res.json({ from, to, rate: 1, cached: true, fetched_at: new Date().toISOString() });
+  }
+  const cached = exchangeRateCache.get(from);
+  if (cached && cached.expiresAt > Date.now()) {
+    const rate = cached.rates?.[to];
+    if (typeof rate !== 'number' || !Number.isFinite(rate) || rate <= 0) {
+      return res.status(404).json({ error: `Exchange rate not found for ${from} -> ${to}` });
+    }
+    return res.json({ from, to, rate, cached: true, fetched_at: cached.fetchedAt });
+  }
+  exchangeRateLimiter.hit(clientIp);
+  try {
+    const resp = await fetch(`https://open.er-api.com/v6/latest/${from}`, {
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const data = await resp.json();
+    if (!data?.rates || typeof data.rates !== 'object') {
+      throw new Error('Malformed exchange rate payload');
+    }
+    const fetchedAt = new Date().toISOString();
+    if (exchangeRateCache.size >= EXCHANGE_RATE_MAX_CACHE && !exchangeRateCache.has(from)) {
+      const oldestKey = exchangeRateCache.keys().next().value;
+      if (oldestKey !== undefined) exchangeRateCache.delete(oldestKey);
+    }
+    exchangeRateCache.set(from, { rates: data.rates, fetchedAt, expiresAt: Date.now() + EXCHANGE_RATE_TTL_MS });
+    const rate = data.rates[to];
+    if (typeof rate !== 'number' || !Number.isFinite(rate) || rate <= 0) {
+      return res.status(404).json({ error: `Exchange rate not found for ${from} -> ${to}` });
+    }
+    res.json({ from, to, rate, cached: false, fetched_at: fetchedAt });
+  } catch (err) {
+    res.status(502).json({ error: 'Could not fetch exchange rate — enter manually' });
+  }
+});
+
 // ==================== AUTH ROUTES ====================
 // Login/logout handled by auth service — redirect there
 app.get('/api/v1/auth/me', requireAuth, (req, res) => {
@@ -593,7 +658,7 @@ app.get('/api/v1/groups/:code/audit', (req, res) => {
 // ==================== GROUP ROUTES ====================
 
 app.post('/api/v1/groups', requireAdminCapable, (req, res) => {
-  const { name, retention_mode: retentionMode, default_lang: defaultLang } = req.body;
+  const { name, retention_mode: retentionMode, default_lang: defaultLang, base_currency: baseCurrency } = req.body;
   if (!name || typeof name !== 'string' || name.trim().length === 0 || name.trim().length > 50) {
     return res.status(400).json({ error: 'Group name must be 1-50 characters' });
   }
@@ -605,6 +670,11 @@ app.post('/api/v1/groups', requireAdminCapable, (req, res) => {
   if (!['en', 'zh'].includes(resolvedLang)) {
     return res.status(400).json({ error: 'default_lang must be en or zh' });
   }
+  const resolvedCurrency = baseCurrency === undefined ? DEFAULT_CURRENCY : normalizeCurrencyCode(baseCurrency);
+  const currencyErr = validateCurrency(resolvedCurrency);
+  if (currencyErr) {
+    return res.status(400).json({ error: currencyErr });
+  }
   const id = uuidv4();
   const code = generateUniqueCode();
   const inviteToken = crypto.randomBytes(16).toString('base64url');
@@ -614,8 +684,8 @@ app.post('/api/v1/groups', requireAdminCapable, (req, res) => {
   const ownerUsername = req.user.username;
   try {
     runOnce(
-      'INSERT INTO groups (id, name, code, admin_token, invite_token, invite_enabled, access_version, roster_locked, retention_mode, default_lang, last_activity_at) VALUES (?, ?, ?, ?, ?, 1, 1, 0, ?, ?, ?)',
-      id, name.trim(), code, adminToken, inviteToken, resolvedRetention, resolvedLang, now
+      'INSERT INTO groups (id, name, code, admin_token, invite_token, invite_enabled, access_version, roster_locked, retention_mode, default_lang, base_currency, last_activity_at) VALUES (?, ?, ?, ?, ?, 1, 1, 0, ?, ?, ?, ?)',
+      id, name.trim(), code, adminToken, inviteToken, resolvedRetention, resolvedLang, resolvedCurrency, now
     );
     runOnce(
       "INSERT INTO group_admins (group_id, username, role, added_by) VALUES (?, ?, 'owner', ?)",
@@ -623,7 +693,7 @@ app.post('/api/v1/groups', requireAdminCapable, (req, res) => {
     );
     saveDb();
     const group = getOnce('SELECT * FROM groups WHERE id = ?', id);
-    auditLog(req, 'create', 'group', id, { name: name.trim(), code, retention_mode: resolvedRetention, default_lang: resolvedLang, owner: ownerUsername });
+    auditLog(req, 'create', 'group', id, { name: name.trim(), code, retention_mode: resolvedRetention, default_lang: resolvedLang, base_currency: resolvedCurrency, owner: ownerUsername });
     res.status(201).json(sanitizeGroup(group, { isAdmin: true, canDelete: true, ownerUsername }));
   } catch (err) {
     console.error(err);
@@ -657,7 +727,7 @@ app.get('/api/v1/groups/:code', (req, res) => {
           payerIsMulti = true;
           payerDisplay = payers.map(p => {
             const m = prepare('SELECT name FROM members WHERE id = ?').get(p.member_id);
-            return m ? `${m.name} ($${Number(p.amount).toFixed(2)})` : '?';
+            return m ? `${m.name} (${formatMoney(p.amount, group.base_currency || DEFAULT_CURRENCY)})` : '?';
           }).join(' + ');
         }
       } catch {}
@@ -755,8 +825,8 @@ app.patch('/api/v1/groups/:code', async (req, res) => {
 
 app.patch('/api/v1/groups/:code/settings', requireGroupManager, (req, res) => {
   const group = req.group;
-  const { retention_mode, invite_enabled, roster_locked, default_lang } = req.body || {};
-  if (retention_mode === undefined && invite_enabled === undefined && roster_locked === undefined && default_lang === undefined) {
+  const { retention_mode, invite_enabled, roster_locked, default_lang, base_currency } = req.body || {};
+  if (retention_mode === undefined && invite_enabled === undefined && roster_locked === undefined && default_lang === undefined && base_currency === undefined) {
     return res.status(400).json({ error: 'No settings to update' });
   }
   const sets = [];
@@ -777,6 +847,16 @@ app.patch('/api/v1/groups/:code/settings', requireGroupManager, (req, res) => {
     sets.push('default_lang = ?');
     values.push(default_lang);
     changes.default_lang = default_lang;
+  }
+  if (base_currency !== undefined) {
+    const normCurrency = normalizeCurrencyCode(base_currency);
+    const curErr = validateCurrency(normCurrency);
+    if (curErr) {
+      return res.status(400).json({ error: curErr });
+    }
+    sets.push('base_currency = ?');
+    values.push(normCurrency);
+    changes.base_currency = normCurrency;
   }
   if (invite_enabled !== undefined) {
     if (typeof invite_enabled !== 'boolean') {
@@ -1151,16 +1231,55 @@ app.delete('/api/v1/groups/:code/subgroups/:id', (req, res) => {
 
 // ==================== EXPENSE ROUTES ====================
 
+function resolveExpenseCurrencyAndAmount({ amount, currency, original_amount, exchange_rate }, groupCurrency) {
+  const baseCur = groupCurrency || DEFAULT_CURRENCY;
+  if (currency !== undefined && currency !== null && String(currency).trim() !== '') {
+    const normCur = normalizeCurrencyCode(currency);
+    const curErr = validateCurrency(normCur);
+    if (curErr) return { error: curErr };
+    if (normCur !== baseCur) {
+      if (typeof original_amount !== 'number' || !Number.isFinite(original_amount) || original_amount <= 0) {
+        return { error: 'Original amount must be greater than 0' };
+      }
+      const rateErr = validateExchangeRate(exchange_rate);
+      if (rateErr) return { error: rateErr };
+      const origRounded = Math.round(original_amount * 100) / 100;
+      const converted = Math.round(original_amount * exchange_rate * 100) / 100;
+      if (converted <= 0) return { error: 'Converted amount must be greater than 0' };
+      return {
+        amount: converted,
+        currency: normCur,
+        original_amount: origRounded,
+        exchange_rate,
+      };
+    }
+  }
+  if (typeof amount !== 'number' || !Number.isFinite(amount) || amount <= 0) {
+    return { error: 'Amount must be greater than 0' };
+  }
+  return {
+    amount: Math.round(amount * 100) / 100,
+    currency: null,
+    original_amount: null,
+    exchange_rate: null,
+  };
+}
+
 app.post('/api/v1/groups/:code/expenses', async (req, res) => {
   const group = getOnce('SELECT * FROM groups WHERE code = ?', req.params.code);
   if (!group) return res.status(404).json({ error: 'Group not found' });
   const auth = await requireActorOrAdmin(req, group);
   if (!auth.ok) return res.status(401).json({ error: auth.error });
-  const { description, amount, payer_id, split_type, split_among, exact_amounts, percentages, shares: sharesInput, nights: nightsInput, nights_mode, calc_method: calcMethod, num_nights, date, date_range_start, date_range_end, created_by, category, notes, payers, itemized, head_subgroup_ids } = req.body;
+  const { description, amount, currency, original_amount, exchange_rate, payer_id, split_type, split_among, exact_amounts, percentages, shares: sharesInput, nights: nightsInput, nights_mode, calc_method: calcMethod, num_nights, date, date_range_start, date_range_end, created_by, category, notes, payers, itemized, head_subgroup_ids } = req.body;
 
   if (typeof description !== 'string' || description.trim().length === 0) return res.status(400).json({ error: 'Description is required' });
   if (description.trim().length > MAX_EXPENSE_DESCRIPTION_LEN) return res.status(400).json({ error: `Description must be at most ${MAX_EXPENSE_DESCRIPTION_LEN} characters` });
-  if (typeof amount !== 'number' || !Number.isFinite(amount) || amount <= 0) return res.status(400).json({ error: 'Amount must be greater than $0' });
+  const resolvedMoney = resolveExpenseCurrencyAndAmount(
+    { amount, currency, original_amount, exchange_rate },
+    group.base_currency || DEFAULT_CURRENCY
+  );
+  if (resolvedMoney.error) return res.status(400).json({ error: resolvedMoney.error });
+  const roundedAmount = resolvedMoney.amount;
   if (!payer_id) return res.status(400).json({ error: 'Payer is required' });
 
   // Validate category if provided
@@ -1189,7 +1308,6 @@ app.post('/api/v1/groups/:code/expenses', async (req, res) => {
   }
   if (splitMemberIds.length === 0) return res.status(400).json({ error: 'At least one person must be in the split' });
 
-  const roundedAmount = Math.round(amount * 100) / 100;
   const { shares: rawShares, error: splitError } = calculateSplits(type, roundedAmount, splitMemberIds, {
     sharesInput,
     nightsInput,
@@ -1247,8 +1365,8 @@ app.post('/api/v1/groups/:code/expenses', async (req, res) => {
           raw_members: splitMemberIds,
         })
       : null;
-    prepare('INSERT INTO expenses (id, group_id, description, amount, payer_id, split_type, date, created_by, date_range_start, date_range_end, nights_data, category, notes, payers_data, shares_data, itemized_data, subgroup_data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(id, group.id, description.trim(), roundedAmount, payer_id, type, expenseDate, created_by || null, drStart, drEnd, nightsDataJson, category || null, safeNotes, payersDataJson, sharesDataJson, itemizedDataJson, subgroupDataJson);
+    prepare('INSERT INTO expenses (id, group_id, description, amount, payer_id, split_type, date, created_by, date_range_start, date_range_end, nights_data, category, notes, payers_data, shares_data, itemized_data, subgroup_data, currency, original_amount, exchange_rate) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(id, group.id, description.trim(), roundedAmount, payer_id, type, expenseDate, created_by || null, drStart, drEnd, nightsDataJson, category || null, safeNotes, payersDataJson, sharesDataJson, itemizedDataJson, subgroupDataJson, resolvedMoney.currency, resolvedMoney.original_amount, resolvedMoney.exchange_rate);
     for (const [mid, share] of Object.entries(shares)) {
       prepare('INSERT INTO splits (expense_id, member_id, share) VALUES (?, ?, ?)').run(id, mid, share);
     }
@@ -1257,6 +1375,7 @@ app.post('/api/v1/groups/:code/expenses', async (req, res) => {
     auditLog(req, 'create', 'expense', id, {
       description: description.trim(),
       amount: roundedAmount,
+      ...(resolvedMoney.currency ? { currency: resolvedMoney.currency, original_amount: resolvedMoney.original_amount, exchange_rate: resolvedMoney.exchange_rate } : {}),
       payer: payerName,
       split_type: type,
       date: expenseDate,
@@ -1286,7 +1405,7 @@ app.patch('/api/v1/groups/:code/expenses/:id', async (req, res) => {
   const expense = getOnce('SELECT * FROM expenses WHERE id = ? AND group_id = ?', req.params.id, group.id);
   if (!expense) return res.status(404).json({ error: 'Expense not found' });
 
-  const { description, amount, payer_id, split_type, split_among, exact_amounts, percentages, shares: sharesInput, nights: nightsInput, nights_mode, calc_method: calcMethod, num_nights, date, date_range_start, date_range_end, category, notes, payers, itemized, head_subgroup_ids } = req.body;
+  const { description, amount, currency, original_amount, exchange_rate, payer_id, split_type, split_among, exact_amounts, percentages, shares: sharesInput, nights: nightsInput, nights_mode, calc_method: calcMethod, num_nights, date, date_range_start, date_range_end, category, notes, payers, itemized, head_subgroup_ids } = req.body;
 
   // Build update fields
   const updates = [];
@@ -1298,10 +1417,23 @@ app.patch('/api/v1/groups/:code/expenses/:id', async (req, res) => {
     updates.push('description = ?');
     values.push(description.trim());
   }
-  if (amount !== undefined) {
-    if (typeof amount !== 'number' || !Number.isFinite(amount) || amount <= 0) return res.status(400).json({ error: 'Amount must be > 0' });
-    updates.push('amount = ?');
-    values.push(Math.round(amount * 100) / 100);
+
+  let newAmount = expense.amount;
+  const currencyTouched = currency !== undefined || original_amount !== undefined || exchange_rate !== undefined || amount !== undefined;
+  if (currencyTouched) {
+    const groupCurrency = group.base_currency || DEFAULT_CURRENCY;
+    const nextCurrency = currency !== undefined ? (currency ? normalizeCurrencyCode(currency) : null) : expense.currency;
+    const nextOrig = original_amount !== undefined ? original_amount : expense.original_amount;
+    const nextRate = exchange_rate !== undefined ? exchange_rate : expense.exchange_rate;
+    const nextAmtInput = amount !== undefined ? amount : expense.amount;
+    const resolvedMoney = resolveExpenseCurrencyAndAmount(
+      { amount: nextAmtInput, currency: nextCurrency, original_amount: nextOrig, exchange_rate: nextRate },
+      groupCurrency
+    );
+    if (resolvedMoney.error) return res.status(400).json({ error: resolvedMoney.error });
+    newAmount = resolvedMoney.amount;
+    updates.push('amount = ?', 'currency = ?', 'original_amount = ?', 'exchange_rate = ?');
+    values.push(resolvedMoney.amount, resolvedMoney.currency, resolvedMoney.original_amount, resolvedMoney.exchange_rate);
   }
   if (payer_id !== undefined) {
     const payer = prepare('SELECT id FROM members WHERE id = ? AND group_id = ?').get(payer_id, group.id);
@@ -1326,13 +1458,12 @@ app.patch('/api/v1/groups/:code/expenses/:id', async (req, res) => {
     values.push(notes ? notes.substring(0, 500) : null);
   }
 
-  // If amount, split_type, or split_among changed, recalculate splits
-  const newAmount = amount !== undefined ? amount : expense.amount;
+  // If amount, currency, split_type, or split_among changed, recalculate splits
   const newType = split_type || expense.split_type;
   const members = prepare('SELECT id FROM members WHERE group_id = ?').all(group.id);
   const memberIds = new Set(members.map(m => m.id));
 
-  let needsResplit = split_type || amount || split_among || sharesInput || exact_amounts || percentages || nightsInput || nights_mode || calcMethod || itemized || head_subgroup_ids !== undefined;
+  let needsResplit = split_type || currencyTouched || split_among || sharesInput || exact_amounts || percentages || nightsInput || nights_mode || calcMethod || itemized || head_subgroup_ids !== undefined;
   let resolvedSplits = null;
   let nightsDataJson = null;
   let drStart = null;
@@ -1469,6 +1600,7 @@ app.patch('/api/v1/groups/:code/expenses/:id', async (req, res) => {
     const nextPayerName = prepare('SELECT name FROM members WHERE id = ?').get(nextPayerId)?.name || prevPayerName;
     auditLog(req, 'update', 'expense', expense.id, {
       ...req.body,
+      amount: newAmount,
       payer: nextPayerName,
       prev_description: expense.description,
       prev_amount: expense.amount,

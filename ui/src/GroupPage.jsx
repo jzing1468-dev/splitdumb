@@ -1,5 +1,6 @@
 import { useState, useMemo, useEffect, useLayoutEffect, useRef } from 'react';
 import { CATEGORY_MAP } from '@splitdumb/core/categories';
+import { CURRENCIES, DEFAULT_CURRENCY, formatMoney, formatSignedMoney } from '@splitdumb/core/currencies';
 import AddExpense from './AddExpense';
 import AddSettlement from './AddSettlement';
 import IdentityPicker from './IdentityPicker';
@@ -41,7 +42,7 @@ const AUDIT_BADGE_STYLES = {
   other:       { bg: 'var(--surface2)', color: 'var(--text-dim)' },
 };
 
-function describeAuditEntry(entry, members) {
+function describeAuditEntry(entry, members, baseCurrency = DEFAULT_CURRENCY) {
   const rawChanges = entry?.changes;
   let ch = {};
   if (rawChanges && typeof rawChanges === 'object') {
@@ -61,7 +62,7 @@ function describeAuditEntry(entry, members) {
     }
     try { return JSON.stringify(v); } catch { return ''; }
   };
-  const fmtMoney = (v) => (v != null && Number.isFinite(Number(v)) ? `$${Number(v).toFixed(2)}` : '');
+  const fmtMoney = (v) => formatMoney(v, baseCurrency);
 
   const type = strVal(entry?.entity_type);
   const action = strVal(entry?.action);
@@ -673,9 +674,11 @@ function GroupPage({
   const progressPct = (confirmedPaid + pendingTotal + disputedTotal + outstandingTotal) > 0
     ? confirmedPaid / (confirmedPaid + pendingTotal + disputedTotal + outstandingTotal)
     : 1;
+  const baseCurrency = group?.base_currency || DEFAULT_CURRENCY;
+  const fmtMoney = (v) => formatMoney(v, baseCurrency);
   const initialsOf = (name) =>
     (name || '?').trim().split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase() || '?';
-  const fmtSigned = (v) => (v < -0.005 ? '−' : v > 0.005 ? '+' : '') + Math.abs(v).toFixed(2);
+  const fmtSigned = (v) => formatSignedMoney(v, baseCurrency);
 
   const getExpensePayerName = (e) => {
     if (e.payer_name) return e.payer_name;
@@ -803,11 +806,11 @@ function GroupPage({
         <div className={`hero-amt ${isOwed ? 'hero-pos' : owes ? 'hero-neg' : 'hero-zero'}`}>
           {fmtSigned(actorBal)}
         </div>
-        <div className="hero-sub">of ${totalSpent.toFixed(2)} total · {members?.length || 0} members</div>
+        <div className="hero-sub">of {fmtMoney(totalSpent)} total · {members?.length || 0} members</div>
         <div className="hero-progress">
           <div className="hero-progress-labels">
             <span>{Math.round(progressPct * 100)}% settled</span>
-            <span>${outstandingTotal.toFixed(2)} outstanding</span>
+            <span>{fmtMoney(outstandingTotal)} outstanding</span>
           </div>
           <div className="hero-bar"><div className="hero-bar-fill" style={{ width: `${Math.round(progressPct * 100)}%` }} /></div>
         </div>
@@ -820,7 +823,7 @@ function GroupPage({
   };
 
   const copySettlementSummary = async () => {
-    const lines = [`${group?.name || 'Trip'} — Total spent: $${totalSpent.toFixed(2)}`];
+    const lines = [`${group?.name || 'Trip'} — Total spent: ${fmtMoney(totalSpent)}`];
     if ((transactions || []).length === 0) {
       lines.push('', 'Everyone is all settled!');
     } else {
@@ -831,7 +834,7 @@ function GroupPage({
         if (toMember?.venmo_link) payHints.push(`Venmo: ${toMember.venmo_link}`);
         if (toMember?.zelle_handle) payHints.push(`Zelle: ${toMember.zelle_handle}`);
         const suffix = payHints.length > 0 ? ` (${payHints.join(' / ')})` : '';
-        lines.push(`• ${d.from.name} pays ${d.to.name} $${d.amount.toFixed(2)}${suffix}`);
+        lines.push(`• ${d.from.name} pays ${d.to.name} ${fmtMoney(d.amount)}${suffix}`);
       });
     }
     const ok = await copyText(lines.join('\n'));
@@ -851,9 +854,10 @@ function GroupPage({
       }
       return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
     };
-    const header = ['Date', 'Description', 'Category', 'Split Type', 'Paid By', 'Total', ...memberList.map(m => m.name)];
+    const header = ['Date', 'Description', 'Category', 'Split Type', 'Paid By', `Total (${baseCurrency})`, 'Currency', 'Original Amount', 'Exchange Rate', ...memberList.map(m => m.name)];
     const rows = (expenses || []).map(e => {
       const splitMap = Object.fromEntries((e.splits || []).map(s => [s.member_id || s.memberId, Number(s.share || 0)]));
+      const isForeign = Boolean(e.currency && e.currency !== baseCurrency && e.original_amount != null);
       return [
         e.date || '',
         e.description || '',
@@ -861,6 +865,9 @@ function GroupPage({
         getExpenseSplitType(e),
         getExpensePayerName(e),
         Number(e.amount || 0).toFixed(2),
+        isForeign ? e.currency : baseCurrency,
+        isForeign ? Number(e.original_amount).toFixed(2) : '',
+        isForeign && e.exchange_rate != null ? String(e.exchange_rate) : '',
         ...memberList.map(m => (splitMap[m.id] !== undefined ? splitMap[m.id].toFixed(2) : '0.00')),
       ];
     });
@@ -1177,7 +1184,7 @@ function GroupPage({
             {fmtSigned(actorBal)}
           </div>
           <div className="shell-balance-sub">
-            {t('gp.balanceSub', { total: totalSpent.toFixed(2), count: members?.length || 0 })}
+            {t('gp.balanceSub', { total: fmtMoney(totalSpent), count: members?.length || 0 })}
           </div>
         </div>
         <button
@@ -1263,7 +1270,7 @@ function GroupPage({
           }}
         >
           <span style={{ fontSize: '0.8rem', color: '#b45309', fontWeight: 600, flex: 1, minWidth: 0 }}>
-            ⚠️ {t('gp.disputedBanner', { count: disputedSettlements.length, total: disputedTotal.toFixed(2) })}
+            ⚠️ {t('gp.disputedBanner', { count: disputedSettlements.length, total: fmtMoney(disputedTotal) })}
           </span>
           {tab !== 'debts' && (
             <button
@@ -1290,7 +1297,7 @@ function GroupPage({
           }}
         >
           <span style={{ fontSize: '0.8rem', color: 'var(--text-dim)', fontWeight: 500, flex: 1, minWidth: 0 }}>
-            🕒 {t('gp.unconfirmedBanner', { count: pendingSettlements.length, total: pendingTotal.toFixed(2) })}
+            🕒 {t('gp.unconfirmedBanner', { count: pendingSettlements.length, total: fmtMoney(pendingTotal) })}
           </span>
           {tab !== 'debts' && (
             <button
@@ -1356,7 +1363,7 @@ function GroupPage({
                   </button>
                   {qaPerPerson > 0 && (
                     <span style={{ color: 'var(--text-dim)', fontVariantNumeric: 'tabular-nums' }}>
-                      (${qaPerPerson.toFixed(2)}/ea{qaActiveHeads.length > 0 ? ` · ${qaActiveHeads.map(sg => sg.label).join(', ')} rolled up` : ''})
+                      ({fmtMoney(qaPerPerson)}/ea{qaActiveHeads.length > 0 ? ` · ${qaActiveHeads.map(sg => sg.label).join(', ')} rolled up` : ''})
                     </span>
                   )}
                 </div>
@@ -1566,11 +1573,17 @@ function GroupPage({
                         </div>
                         <div style={{ textAlign: 'right', flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>
                           <div style={{ fontSize: '0.9rem', fontWeight: 700, fontFamily: 'var(--font-mono)', color: 'var(--text)' }}>
-                            ${e.amount.toFixed(2)}
+                            {fmtMoney(e.amount)}
                           </div>
+                          {e.currency && e.currency !== baseCurrency && e.original_amount != null && (
+                            <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
+                              {formatMoney(e.original_amount, e.currency)}
+                              {e.exchange_rate ? ` · @${Number(e.exchange_rate).toFixed(4).replace(/\.?0+$/, '')}` : ''}
+                            </div>
+                          )}
                           {actorSplit && (
                             <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
-                              You ${Number(actorSplit.share || 0).toFixed(2)}
+                              You {fmtMoney(actorSplit.share || 0)}
                             </div>
                           )}
                         </div>
@@ -1607,7 +1620,7 @@ function GroupPage({
                                       <span className="member-dot" style={{ background: memberColor }} />
                                       {memberName}
                                     </span>
-                                    <span className="expense-detail-share">${(s.share ?? 0).toFixed(2)}</span>
+                                    <span className="expense-detail-share">{fmtMoney(s.share ?? 0)}</span>
                                   </div>
                                 );
                               })}
@@ -1650,7 +1663,7 @@ function GroupPage({
                                       <span className="member-dot" style={{ background: memberColor }} />
                                       {memberName}
                                     </span>
-                                    <span className="expense-detail-share">${(p.amount ?? 0).toFixed(2)}</span>
+                                    <span className="expense-detail-share">{fmtMoney(p.amount ?? 0)}</span>
                                   </div>
                                 );
                               })}
@@ -1813,7 +1826,7 @@ function GroupPage({
                         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.84rem', marginBottom: 4 }}>
                           <span style={{ fontWeight: 500 }}>{cat.label}</span>
                           <span style={{ fontVariantNumeric: 'tabular-nums', color: 'var(--text-dim)' }}>
-                            <strong style={{ color: 'var(--text)' }}>${cat.total.toFixed(2)}</strong> ({cat.pct.toFixed(0)}%)
+                            <strong style={{ color: 'var(--text)' }}>{fmtMoney(cat.total)}</strong> ({cat.pct.toFixed(0)}%)
                           </span>
                         </div>
                         <div style={{ height: 6, borderRadius: 999, background: 'var(--surface2)', overflow: 'hidden' }}>
@@ -1844,7 +1857,7 @@ function GroupPage({
                           )}
                         </div>
                         <div style={{ fontSize: '0.74rem', color: 'var(--text-dim)', marginTop: 2 }}>
-                          Paid ${p.paid.toFixed(2)} · Share ${p.share.toFixed(2)}
+                          Paid {fmtMoney(p.paid)} · Share {fmtMoney(p.share)}
                         </div>
                       </div>
                       <div className={p.net > 0.005 ? 'balance-positive' : p.net < -0.005 ? 'balance-negative' : 'balance-zero'} style={{ fontWeight: 700, fontVariantNumeric: 'tabular-nums', flexShrink: 0 }}>
@@ -1978,12 +1991,12 @@ function GroupPage({
                       )}
                       {pendingForPair > 0 && (
                         <span style={{ marginLeft: 8, fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 500 }}>
-                          ({t('gp.pendingAmt', { amount: pendingForPair.toFixed(2) })})
+                          ({t('gp.pendingAmt', { amount: fmtMoney(pendingForPair) })})
                         </span>
                       )}
                     </div>
                     <div className={`debt-amount ${highlightActor && isYouReceiving ? 'balance-positive' : 'balance-negative'}`}>
-                      {highlightActor && isYouReceiving ? '+' : '−'}{d.amount.toFixed(2)}
+                      {highlightActor && isYouReceiving ? '+' : '−'}{fmtMoney(d.amount)}
                     </div>
                   </div>
                   <div className="debt-pay">
@@ -2078,6 +2091,7 @@ function GroupPage({
                   transactions={transactions}
                   actor={actor}
                   coveredByHead={coveredByHead}
+                  baseCurrency={baseCurrency}
                 />
               ) : (
             <>
@@ -2136,7 +2150,7 @@ function GroupPage({
                                   {t('gp.disputedBadge')}
                                 </span>
                               </div>
-                              <div style={{ fontSize: '0.82rem', color: 'var(--text-dim)' }}>${s.amount.toFixed(2)}</div>
+                              <div style={{ fontSize: '0.82rem', color: 'var(--text-dim)' }}>{fmtMoney(s.amount)}</div>
                               {atts.length > 0 && (
                                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
                                   {atts.map(a => (
@@ -2218,7 +2232,7 @@ function GroupPage({
                                   {t('gp.unconfirmedBadge')}
                                 </span>
                               </div>
-                              <div style={{ fontSize: '0.82rem', color: 'var(--text-dim)' }}>${s.amount.toFixed(2)}</div>
+                              <div style={{ fontSize: '0.82rem', color: 'var(--text-dim)' }}>{fmtMoney(s.amount)}</div>
                               {atts.length > 0 && (
                                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
                                   {atts.map(a => (
@@ -2296,7 +2310,7 @@ function GroupPage({
                         <div key={s.id} className="settlement-item" style={{ flexWrap: 'wrap', gap: 8 }}>
                           <div style={{ flex: 1, minWidth: 160 }}>
                             <div style={{ fontWeight: 600, fontSize: '0.9rem' }}>{fromName} → {toName}</div>
-                            <div style={{ fontSize: '0.82rem', color: 'var(--text-dim)' }}>${s.amount.toFixed(2)}</div>
+                            <div style={{ fontSize: '0.82rem', color: 'var(--text-dim)' }}>{fmtMoney(s.amount)}</div>
                             {atts.length > 0 && (
                               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
                                 {atts.map(a => (
@@ -2726,6 +2740,7 @@ function GroupPage({
           key={editingExpenseId || (duplicateExpenseId ? `dup-${duplicateExpenseId}` : 'new')}
           members={members}
           subgroups={subgroups}
+          baseCurrency={baseCurrency}
           expense={editingExpense || (duplicateExpenseId ? expenses?.find(e => e.id === duplicateExpenseId) : null)}
           isDuplicate={Boolean(duplicateExpenseId && !editingExpenseId)}
           adapter={adapter}
@@ -2922,6 +2937,7 @@ function GroupPage({
           members={members}
           debts={transactions || []}
           balances={balances}
+          baseCurrency={baseCurrency}
           adapter={adapter}
           actor={actor}
           onClose={() => setShowAddSettlement(false)}
@@ -2982,6 +2998,46 @@ function GroupPage({
                 >
                   {group?.default_lang === 'zh' ? t('home.langZh') : t('home.langEn')}
                 </button>
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: '0.88rem' }}>{t('admin.baseCurrencyLabel')}</div>
+                  <div style={{ fontSize: '0.76rem', color: 'var(--text-dim)' }}>{t('admin.baseCurrencySub')}</div>
+                </div>
+                <select
+                  className="form-input"
+                  style={{ width: 'auto', minWidth: 96, padding: '4px 8px', fontSize: '0.82rem' }}
+                  disabled={accessBusy}
+                  value={baseCurrency}
+                  onChange={async (e) => {
+                    const nextCur = e.target.value;
+                    if (nextCur === baseCurrency) return;
+                    const applyChange = async () => {
+                      setAccessBusy(true);
+                      try { await adapter.updateGroupSettings({ base_currency: nextCur }); if (onRefresh) onRefresh(); }
+                      catch (err) { setError(err.message); }
+                      finally { setAccessBusy(false); }
+                    };
+                    if ((expenses || []).length > 0 || (settlements || []).length > 0) {
+                      askConfirm(
+                        t('admin.baseCurrencyConfirmTitle'),
+                        t('admin.baseCurrencyConfirmMsg', { from: baseCurrency, to: nextCur }),
+                        applyChange,
+                        t('common.confirm')
+                      );
+                    } else {
+                      await applyChange();
+                    }
+                  }}
+                >
+                  {!CURRENCIES.some(c => c.code === baseCurrency) && (
+                    <option value={baseCurrency}>{baseCurrency}</option>
+                  )}
+                  {CURRENCIES.map(c => (
+                    <option key={c.code} value={c.code}>{c.code} ({c.symbol.trim()})</option>
+                  ))}
+                </select>
               </div>
 
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>

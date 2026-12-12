@@ -1,4 +1,5 @@
 import { useState, useMemo } from 'react';
+import { DEFAULT_CURRENCY, formatMoney, getCurrencySymbol } from '@splitdumb/core/currencies';
 import NumberInput from './NumberInput';
 import { useI18n } from './i18n';
 import { copyText } from './clipboard';
@@ -14,7 +15,7 @@ import { copyText } from './clipboard';
  *   - onClose: () => void
  *   - onSaved: () => void
  */
-function AddSettlement({ members, debts, balances = null, adapter, actor, onClose, onSaved }) {
+function AddSettlement({ members, debts, balances = null, baseCurrency = DEFAULT_CURRENCY, adapter, actor, onClose, onSaved }) {
   const { t } = useI18n();
   const initialFromId = actor?.id || debts[0]?.from?.id || members?.[0]?.id || '';
   const initialDebt = debts.find(d => d.from.id === initialFromId);
@@ -72,10 +73,10 @@ function AddSettlement({ members, debts, balances = null, adapter, actor, onClos
     e.preventDefault();
     const amt = parseFloat(amount);
     if (!fromId || !toId) { setError('Select both parties'); return; }
-    if (!amt || amt <= 0) { setError('Amount must be > $0'); return; }
+    if (!amt || amt <= 0) { setError(`Amount must be > ${getCurrencySymbol(baseCurrency)}0`); return; }
     // Only cap when the suggestion actually has this pair — real-world payments
     // outside the suggested pairs are allowed and net out once confirmed
-    if (outstanding > 0 && amt > outstanding + 0.01) { setError(`Can't exceed $${outstanding.toFixed(2)} — that's what's owed for this pair`); return; }
+    if (outstanding > 0 && amt > outstanding + 0.01) { setError(`Can't exceed ${formatMoney(outstanding, baseCurrency)} — that's what's owed for this pair`); return; }
     setSaving(true);
     try {
       await adapter.addSettlement({ from_id: fromId, to_id: toId, amount: amt });
@@ -100,25 +101,25 @@ function AddSettlement({ members, debts, balances = null, adapter, actor, onClos
     const amt = parseFloat(amount);
     if (!amt || amt <= 0) return '';
     if (payeeBalance <= 0.005) {
-      const balStr = (payeeBalance < -0.005 ? '−$' : '$') + Math.abs(payeeBalance).toFixed(2);
-      const overpay = (amt + Math.abs(Math.min(0, payeeBalance))).toFixed(2);
+      const balStr = formatMoney(payeeBalance, baseCurrency);
+      const overpay = formatMoney(amt + Math.abs(Math.min(0, payeeBalance)), baseCurrency);
       return t('settle.alreadySettledWarn', {
         name: payee.name,
         balance: balStr,
-        amount: amt.toFixed(2),
+        amount: formatMoney(amt, baseCurrency),
         overpay,
       });
     }
     if (outstanding === 0 && amt > payeeBalance + 0.01) {
       return t('settle.overpayCreditorWarn', {
         name: payee.name,
-        owed: payeeBalance.toFixed(2),
-        amount: amt.toFixed(2),
-        overpay: (amt - payeeBalance).toFixed(2),
+        owed: formatMoney(payeeBalance, baseCurrency),
+        amount: formatMoney(amt, baseCurrency),
+        overpay: formatMoney(amt - payeeBalance, baseCurrency),
       });
     }
     return '';
-  }, [payee, payeeBalance, amount, outstanding, t]);
+  }, [payee, payeeBalance, amount, outstanding, baseCurrency, t]);
   const payeeVenmoUrl = (() => {
     if (!payee?.venmo_link) return null;
     const v = String(payee.venmo_link).trim();
@@ -204,7 +205,7 @@ function AddSettlement({ members, debts, balances = null, adapter, actor, onClos
               value={amount} onChange={e => setAmount(e.target.value)} />
             {outstanding > 0 ? (
               <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: 4 }}>
-                {t('settle.suggested', { amount: outstanding.toFixed(2) })}
+                {t('settle.suggested', { amount: formatMoney(outstanding, baseCurrency) })}
               </div>
             ) : (
               fromId && toId && (
@@ -220,7 +221,7 @@ function AddSettlement({ members, debts, balances = null, adapter, actor, onClos
               <label className="form-label" style={{ fontSize: '0.72rem', marginBottom: 4 }}>{t('settle.preview')}</label>
               <div style={{ fontSize: '0.85rem' }}>
                 <strong>{getMember(fromId)?.name}</strong> → <strong>{getMember(toId)?.name}</strong>{' '}
-                <span style={{ fontWeight: 700 }}>${parseFloat(amount || 0).toFixed(2)}</span>
+                <span style={{ fontWeight: 700 }}>{formatMoney(parseFloat(amount || 0), baseCurrency)}</span>
               </div>
             </div>
           )}

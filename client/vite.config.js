@@ -18,6 +18,7 @@ export default defineConfig({
       '@splitdumb/core/splits': coreSrc + '/splits.js',
       '@splitdumb/core/colors': coreSrc + '/colors.js',
       '@splitdumb/core/categories': coreSrc + '/categories.js',
+      '@splitdumb/core/currencies': coreSrc + '/currencies.js',
       '@splitdumb/core/validators': coreSrc + '/validators.js',
       '@splitdumb/core$': coreSrc + '/index.js',
       // Force single React — resolve from client's node_modules for all source paths

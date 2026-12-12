@@ -1,8 +1,44 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import { CATEGORY_MAP } from '@splitdumb/core/categories';
 import { applySubgroupHeads, parseAmountExpression } from '@splitdumb/core/splits';
+import { CURRENCIES, DEFAULT_CURRENCY, formatMoney, getCurrencySymbol } from '@splitdumb/core/currencies';
 import NumberInput from './NumberInput';
 import { useI18n } from './i18n';
+
+function scalePayerAmounts(rawPayers, factor, targetTotal) {
+  if (!Array.isArray(rawPayers) || rawPayers.length === 0) return [];
+  const scaled = rawPayers.map(p => ({
+    member_id: p.member_id,
+    amount: Math.round((parseFloat(p.amount) || 0) * factor * 100) / 100,
+  }));
+  if (Number.isFinite(targetTotal) && targetTotal > 0) {
+    const sum = scaled.reduce((s, p) => s + p.amount, 0);
+    const remCents = Math.round((targetTotal - sum) * 100);
+    if (remCents !== 0) {
+      let maxIdx = 0;
+      for (let i = 1; i < scaled.length; i++) {
+        if (scaled[i].amount > scaled[maxIdx].amount) maxIdx = i;
+      }
+      scaled[maxIdx].amount = Math.round((scaled[maxIdx].amount + remCents / 100) * 100) / 100;
+    }
+  }
+  return scaled;
+}
+
+function parsePayersForExpense(expense, baseCurrency) {
+  let raw = [];
+  if (expense && expense.payers_data) {
+    try { raw = JSON.parse(expense.payers_data); } catch { raw = []; }
+  } else if (expense && expense.payersData) {
+    raw = Array.isArray(expense.payersData) ? expense.payersData : [];
+  }
+  if (!Array.isArray(raw) || raw.length === 0) return [];
+  const isForeign = Boolean(expense?.currency && expense.currency !== baseCurrency && Number(expense.exchange_rate) > 0);
+  if (isForeign) {
+    return scalePayerAmounts(raw, 1 / Number(expense.exchange_rate), Number(expense.original_amount));
+  }
+  return raw;
+}
 
 /**
  * Shared AddExpense — pure React, receives data and callbacks as props.
@@ -17,11 +53,20 @@ import { useI18n } from './i18n';
  *   - AttachmentManager: React component (optional, for server app only)
  *   - attachmentProps: object (optional, passed to AttachmentManager)
  */
-function AddExpense({ members, subgroups = [], expense, isDuplicate = false, adapter, features = {}, actor, onClose, onSaved, AttachmentManager, attachmentProps }) {
+function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, expense, isDuplicate = false, adapter, features = {}, actor, onClose, onSaved, AttachmentManager, attachmentProps }) {
   const { t } = useI18n();
   const isEditing = !!expense && !isDuplicate;
   const [description, setDescription] = useState(expense?.description || '');
-  const [amount, setAmount] = useState(expense?.amount?.toString() || '');
+  const [currency, setCurrency] = useState(expense?.currency || baseCurrency);
+  const [exchangeRate, setExchangeRate] = useState(expense?.exchange_rate != null ? String(expense.exchange_rate) : '');
+  const [fetchingRate, setFetchingRate] = useState(false);
+  const [rateError, setRateError] = useState('');
+  const [amount, setAmount] = useState(() => {
+    if (expense?.currency && expense.currency !== baseCurrency && expense.original_amount != null) {
+      return String(expense.original_amount);
+    }
+    return expense?.amount?.toString() || '';
+  });
   const [payerId, setPayerId] = useState(expense?.payer_id || expense?.payerId || actor?.id || members?.[0]?.id || '');
   const [splitType, setSplitType] = useState(expense?.split_type || expense?.splitType || 'equal');
   const [includePayer, setIncludePayer] = useState(() => {
@@ -223,15 +268,8 @@ function AddExpense({ members, subgroups = [], expense, isDuplicate = false, ada
   const [notes, setNotes] = useState(expense?.notes || '');
 
   // Multi-payer state
-  const [payers, setPayers] = useState(() => {
-    if (expense && expense.payers_data) {
-      try { return JSON.parse(expense.payers_data); } catch { return []; }
-    }
-    if (expense && expense.payersData) {
-      return Array.isArray(expense.payersData) ? expense.payersData : [];
-    }
-    return [];
-  });
+  const [payers, setPayers] = useState(() => parsePayersForExpense(expense, baseCurrency));
+  const rateReqRef = useRef(0);
 
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -249,6 +287,9 @@ function AddExpense({ members, subgroups = [], expense, isDuplicate = false, ada
 
     if (!expense) {
       setDescription('');
+      setCurrency(baseCurrency);
+      setExchangeRate('');
+      setRateError('');
       setAmount('');
       setPayerId(members?.[0]?.id || '');
       setSplitType('equal');
@@ -284,7 +325,15 @@ function AddExpense({ members, subgroups = [], expense, isDuplicate = false, ada
 
     // Editing: reset state from expense
     setDescription(expense.description || '');
-    setAmount(expense.amount?.toString() || '');
+    const expCurrency = expense.currency || baseCurrency;
+    setCurrency(expCurrency);
+    setExchangeRate(expense.exchange_rate != null ? String(expense.exchange_rate) : '');
+    setRateError('');
+    if (expense.currency && expense.currency !== baseCurrency && expense.original_amount != null) {
+      setAmount(String(expense.original_amount));
+    } else {
+      setAmount(expense.amount?.toString() || '');
+    }
     setPayerId(expense.payer_id || expense.payerId || members?.[0]?.id || '');
     setSplitType(expense.split_type || expense.splitType || 'equal');
     const payerInSplits = expense.splits?.some(s => (s.member_id || s.memberId) === (expense.payer_id || expense.payerId));
@@ -377,13 +426,7 @@ function AddExpense({ members, subgroups = [], expense, isDuplicate = false, ada
     setDate(expense.date || new Date().toISOString().split('T')[0]);
     setCategory(expense.category || '');
     setNotes(expense.notes || '');
-    if (expense.payers_data) {
-      try { setPayers(JSON.parse(expense.payers_data)); } catch { setPayers([]); }
-    } else if (expense.payersData) {
-      setPayers(Array.isArray(expense.payersData) ? expense.payersData : []);
-    } else {
-      setPayers([]);
-    }
+    setPayers(parsePayersForExpense(expense, baseCurrency));
     setPendingFiles([]);
   }, [expense?.id, members]);
 
@@ -435,10 +478,48 @@ function AddExpense({ members, subgroups = [], expense, isDuplicate = false, ada
     return dt.toLocaleDateString('en-US', { weekday: 'short', month: 'numeric', day: 'numeric' });
   };
 
+  const isForeignCurrency = currency !== baseCurrency;
+  const parsedRate = parseFloat(exchangeRate);
+  const hasValidRate = Number.isFinite(parsedRate) && parsedRate > 0;
+
+  const fetchRate = async (fromCur) => {
+    if (!adapter?.getExchangeRate || !fromCur || fromCur === baseCurrency) return;
+    const reqId = ++rateReqRef.current;
+    setFetchingRate(true);
+    setRateError('');
+    try {
+      const data = await adapter.getExchangeRate(fromCur, baseCurrency);
+      if (reqId !== rateReqRef.current) return;
+      if (data?.rate && Number.isFinite(Number(data.rate))) {
+        setExchangeRate(String(Number(data.rate.toFixed(6))));
+      }
+    } catch {
+      if (reqId !== rateReqRef.current) return;
+      setRateError(t('currency.rateFetchError'));
+    } finally {
+      if (reqId === rateReqRef.current) setFetchingRate(false);
+    }
+  };
+
+  const handleCurrencyChange = (nextCur) => {
+    rateReqRef.current += 1;
+    setFetchingRate(false);
+    setCurrency(nextCur);
+    setRateError('');
+    if (nextCur === baseCurrency) {
+      setExchangeRate('');
+    } else if (adapter?.getExchangeRate) {
+      fetchRate(nextCur);
+    }
+  };
+
   const previewAndBreakdown = useMemo(() => {
-    const numAmount = payers.length > 0
+    const rawInputAmount = payers.length > 0
       ? payers.reduce((s, p) => s + (parseFloat(p.amount) || 0), 0)
       : (parseFloat(amount) || 0);
+    const numAmount = isForeignCurrency
+      ? (hasValidRate ? Math.round(rawInputAmount * parsedRate * 100) / 100 : 0)
+      : rawInputAmount;
     if (effectiveSplitAmong.length === 0) return { preview: {}, breakdown: null };
     if (numAmount <= 0 && splitType !== 'itemized') return { preview: {}, breakdown: null };
 
@@ -553,7 +634,10 @@ function AddExpense({ members, subgroups = [], expense, isDuplicate = false, ada
       const taxAmt = taxMode === 'amt' ? (parseFloat(taxAmount) || 0) : subtotal * ((parseFloat(taxRate) || 0) / 100);
       const tipAmt = tipMode === 'amt' ? (parseFloat(tipAmount) || 0) : subtotal * ((parseFloat(tipRate) || 0) / 100);
       const computedTotal = Math.round((subtotal + taxAmt + tipAmt) * 100) / 100;
-      const targetTotal = numAmount > 0 ? Math.round(numAmount * 100) / 100 : computedTotal;
+      const convertedComputed = isForeignCurrency
+        ? (hasValidRate ? Math.round(computedTotal * parsedRate * 100) / 100 : 0)
+        : computedTotal;
+      const targetTotal = numAmount > 0 ? Math.round(numAmount * 100) / 100 : convertedComputed;
       if (targetTotal <= 0) return { preview: {}, breakdown: null };
 
       const result = {};
@@ -575,7 +659,7 @@ function AddExpense({ members, subgroups = [], expense, isDuplicate = false, ada
     }
 
     return { preview: {}, breakdown: null };
-  }, [amount, splitType, effectiveSplitAmong, sharesInput, exactAmounts, percentages, itemizedItems, sharedItems, taxMode, taxRate, taxAmount, tipMode, tipRate, tipAmount, daysInput, dayLabels, calcMethod, members, payers]);
+  }, [amount, splitType, effectiveSplitAmong, sharesInput, exactAmounts, percentages, itemizedItems, sharedItems, taxMode, taxRate, taxAmount, tipMode, tipRate, tipAmount, daysInput, dayLabels, calcMethod, members, payers, isForeignCurrency, hasValidRate, parsedRate]);
 
   const itemizedSummary = useMemo(() => {
     let subtotal = 0;
@@ -649,19 +733,27 @@ function AddExpense({ members, subgroups = [], expense, isDuplicate = false, ada
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
-    let numAmount = parseFloat(amount);
+    let rawAmount = parseFloat(amount);
     if (payers.length > 0) {
-      numAmount = payers.reduce((s, p) => s + (parseFloat(p.amount) || 0), 0);
-    } else if (splitType === 'itemized' && (!numAmount || numAmount <= 0) && itemizedSummary.computedTotal > 0) {
-      numAmount = itemizedSummary.computedTotal;
+      rawAmount = payers.reduce((s, p) => s + (parseFloat(p.amount) || 0), 0);
+    } else if (splitType === 'itemized' && (!rawAmount || rawAmount <= 0) && itemizedSummary.computedTotal > 0) {
+      rawAmount = itemizedSummary.computedTotal;
     }
-    if (!numAmount || numAmount <= 0) { setError('Amount must be greater than $0'); return; }
+    if (!rawAmount || rawAmount <= 0) { setError(`Amount must be greater than ${getCurrencySymbol(currency)}0`); return; }
+    if (isForeignCurrency && (!Number.isFinite(parsedRate) || parsedRate <= 0)) {
+      setError(t('currency.rateRequired'));
+      return;
+    }
+    const numAmount = isForeignCurrency
+      ? Math.round(rawAmount * parsedRate * 100) / 100
+      : Math.round(rawAmount * 100) / 100;
+    if (!numAmount || numAmount <= 0) { setError(`Amount must be greater than ${getCurrencySymbol(baseCurrency)}0`); return; }
     if (!description.trim()) { setError('Description is required'); return; }
     if (!payerId) { setError('Select who paid'); return; }
     if (effectiveSplitAmong.length === 0) { setError('At least one person must be in the split'); return; }
     if (splitType === 'exact') {
       const total = effectiveSplitAmong.reduce((sum, id) => sum + (parseFloat(exactAmounts[id]) || 0), 0);
-      if (Math.abs(total - numAmount) > 0.01) { setError(`Amounts must equal total ($${numAmount.toFixed(2)}). Current: $${total.toFixed(2)}`); return; }
+      if (Math.abs(total - numAmount) > 0.01) { setError(`Amounts must equal total (${formatMoney(numAmount, baseCurrency)}). Current: ${formatMoney(total, baseCurrency)}`); return; }
     }
     if (splitType === 'percentage') {
       const total = effectiveSplitAmong.reduce((sum, id) => sum + (parseFloat(percentages[id]) || 0), 0);
@@ -672,7 +764,7 @@ function AddExpense({ members, subgroups = [], expense, isDuplicate = false, ada
     }
     if (splitType === 'itemized') {
       if (itemizedSummary.hasInvalidExpr) { setError('Use numbers or simple + expressions (e.g. 14.50 + 6)'); return; }
-      if (itemizedSummary.subtotal <= 0) { setError('Enter at least one pre-tax price greater than $0'); return; }
+      if (itemizedSummary.subtotal <= 0) { setError(`Enter at least one pre-tax price greater than ${getCurrencySymbol(currency)}0`); return; }
       if (taxMode === 'pct' && (itemizedSummary.taxRate < 0 || itemizedSummary.taxRate > 100)) { setError('Tax rate must be between 0% and 100%'); return; }
       if (tipMode === 'pct' && (itemizedSummary.tipRate < 0 || itemizedSummary.tipRate > 200)) { setError('Tip percentage must be between 0% and 200%'); return; }
     }
@@ -681,10 +773,20 @@ function AddExpense({ members, subgroups = [], expense, isDuplicate = false, ada
       if (nightsMode === 'count' && (!numNights || parseInt(numNights) <= 0)) { setError('Enter number of nights'); return; }
       if (!effectiveSplitAmong.some(id => (daysInput[id] || []).length > 0)) { setError('Select which days each person was present'); return; }
     }
+    let submitPayers = payers;
     if (payers.length > 0) {
       const payerTotal = payers.reduce((s, p) => s + (parseFloat(p.amount) || 0), 0);
-      if (Math.abs(payerTotal - numAmount) > 0.01) { setError(`Payer amounts must sum to $${numAmount.toFixed(2)}. Current total: $${payerTotal.toFixed(2)}`); return; }
-      if (payers.some(p => !p.amount || parseFloat(p.amount) <= 0)) { setError('Each payer must have an amount > $0'); return; }
+      if (Math.abs(payerTotal - rawAmount) > 0.01) {
+        setError(`Payer amounts must sum to ${formatMoney(rawAmount, currency)}. Current total: ${formatMoney(payerTotal, currency)}`);
+        return;
+      }
+      if (payers.some(p => !p.amount || parseFloat(p.amount) <= 0)) {
+        setError(`Each payer must have an amount > ${getCurrencySymbol(currency)}0`);
+        return;
+      }
+      submitPayers = isForeignCurrency
+        ? scalePayerAmounts(payers, parsedRate, numAmount)
+        : payers.map(p => ({ member_id: p.member_id, amount: Math.round((parseFloat(p.amount) || 0) * 100) / 100 }));
     }
 
     const payload = {
@@ -694,6 +796,9 @@ function AddExpense({ members, subgroups = [], expense, isDuplicate = false, ada
       split_type: splitType,
       split_among: effectiveSplitAmong,
       date,
+      ...(isForeignCurrency
+        ? { currency, original_amount: Math.round(rawAmount * 100) / 100, exchange_rate: parsedRate }
+        : { currency: baseCurrency, original_amount: null, exchange_rate: null }),
     };
     if (splitType === 'exact') {
       payload.exact_amounts = Object.fromEntries(effectiveSplitAmong.map(id => [id, parseFloat(exactAmounts[id]) || 0]));
@@ -743,11 +848,11 @@ function AddExpense({ members, subgroups = [], expense, isDuplicate = false, ada
     if (isEditing) {
       payload.category = category || '';
       payload.notes = notes.trim();
-      payload.payers = payers;
+      payload.payers = submitPayers;
     } else {
       if (category !== undefined && category !== '') payload.category = category;
       if (notes.trim() !== '') payload.notes = notes.trim();
-      if (payers.length > 0) payload.payers = payers;
+      if (submitPayers.length > 0) payload.payers = submitPayers;
     }
 
     setLoading(true);
@@ -811,13 +916,79 @@ function AddExpense({ members, subgroups = [], expense, isDuplicate = false, ada
 
           <div className="form-group">
             <label className="form-label">{t('exp.amount')}{payers.length > 0 ? t('exp.sumOfPayers') : ''}</label>
-            {payers.length > 0 ? (
-              <div className="form-input" style={{ opacity: 0.7, cursor: 'default' }}>
-                ${(payers.reduce((s, p) => s + (parseFloat(p.amount) || 0), 0)).toFixed(2)}
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              <select
+                className="form-input"
+                aria-label={t('currency.label')}
+                style={{ width: 'auto', minWidth: 94, flexShrink: 0 }}
+                value={currency}
+                onChange={e => handleCurrencyChange(e.target.value)}
+              >
+                {!CURRENCIES.some(c => c.code === currency) && (
+                  <option value={currency}>{currency}</option>
+                )}
+                {CURRENCIES.map(c => (
+                  <option key={c.code} value={c.code}>{c.code} {c.symbol.trim()}</option>
+                ))}
+              </select>
+              <div style={{ flex: 1 }}>
+                {payers.length > 0 ? (
+                  <div className="form-input" style={{ opacity: 0.7, cursor: 'default' }}>
+                    {formatMoney(payers.reduce((s, p) => s + (parseFloat(p.amount) || 0), 0), currency)}
+                  </div>
+                ) : (
+                  <NumberInput step="0.01" min="0.01" placeholder="0.00"
+                    value={amount} onChange={e => setAmount(e.target.value)} />
+                )}
               </div>
-            ) : (
-              <NumberInput step="0.01" min="0.01" placeholder="0.00"
-                value={amount} onChange={e => setAmount(e.target.value)} />
+            </div>
+            {isForeignCurrency && (
+              <div style={{ marginTop: 8, padding: '8px 10px', borderRadius: 8, background: 'var(--bg-elevated, rgba(255,255,255,0.04))', border: '1px solid var(--border)' }}>
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  <label className="form-label" style={{ margin: 0, fontSize: '0.78rem', whiteSpace: 'nowrap' }}>
+                    {t('currency.exchangeRate')}
+                  </label>
+                  <NumberInput
+                    step="0.000001"
+                    min="0.000001"
+                    placeholder="1.00"
+                    value={exchangeRate}
+                    onChange={e => { setExchangeRate(e.target.value); setRateError(''); }}
+                  />
+                  {adapter?.getExchangeRate && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-xs"
+                      disabled={fetchingRate}
+                      onClick={() => fetchRate(currency)}
+                      style={{ whiteSpace: 'nowrap' }}
+                    >
+                      {fetchingRate ? t('currency.fetching') : `↻ ${t('currency.fetchRate')}`}
+                    </button>
+                  )}
+                </div>
+                {rateError && (
+                  <div style={{ fontSize: '0.75rem', color: 'var(--danger, #e5534b)', marginTop: 4 }}>{rateError}</div>
+                )}
+                {hasValidRate && (() => {
+                  const rawPreviewAmt = payers.length > 0
+                    ? payers.reduce((s, p) => s + (parseFloat(p.amount) || 0), 0)
+                    : (parseFloat(amount) > 0 ? parseFloat(amount) : (splitType === 'itemized' ? itemizedSummary.computedTotal : 0));
+                  return (
+                    <div style={{ fontSize: '0.76rem', color: 'var(--text-dim)', marginTop: 5, display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
+                      <span>{t('currency.rateHint', { from: currency, rate: parsedRate, to: baseCurrency })}</span>
+                      {rawPreviewAmt > 0 && (
+                        <strong style={{ color: 'var(--text)' }}>
+                          {t('currency.convertedPreview', {
+                            base: baseCurrency,
+                            amount: formatMoney(Math.round(rawPreviewAmt * parsedRate * 100) / 100, baseCurrency),
+                          })}
+                        </strong>
+                      )}
+                    </div>
+                  );
+                })()}
+              </div>
             )}
           </div>
 
@@ -897,7 +1068,7 @@ function AddExpense({ members, subgroups = [], expense, isDuplicate = false, ada
               </button>
               {payers.length > 0 && (
                 <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: 6 }}>
-                  Paid total: ${payers.reduce((s, p) => s + (parseFloat(p.amount) || 0), 0).toFixed(2)}
+                  Paid total: {formatMoney(payers.reduce((s, p) => s + (parseFloat(p.amount) || 0), 0), currency)}
                 </div>
               )}
             </div>
@@ -1007,7 +1178,7 @@ function AddExpense({ members, subgroups = [], expense, isDuplicate = false, ada
                 <div style={{ flex: 1, minWidth: 130 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
                     <label className="form-label" style={{ fontSize: '0.74rem', marginBottom: 0 }}>
-                      Tax ({taxMode === 'pct' ? '%' : '$'})
+                      Tax ({taxMode === 'pct' ? '%' : getCurrencySymbol(currency).trim()})
                     </label>
                     <button
                       type="button"
@@ -1015,7 +1186,7 @@ function AddExpense({ members, subgroups = [], expense, isDuplicate = false, ada
                       style={{ width: 'auto', padding: '1px 6px', fontSize: '0.68rem' }}
                       onClick={() => setTaxMode(m => (m === 'pct' ? 'amt' : 'pct'))}
                     >
-                      Use {taxMode === 'pct' ? '$' : '%'}
+                      Use {taxMode === 'pct' ? getCurrencySymbol(currency).trim() : '%'}
                     </button>
                   </div>
                   {taxMode === 'pct' ? (
@@ -1029,7 +1200,7 @@ function AddExpense({ members, subgroups = [], expense, isDuplicate = false, ada
                 <div style={{ flex: 1, minWidth: 130 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
                     <label className="form-label" style={{ fontSize: '0.74rem', marginBottom: 0 }}>
-                      Tip ({tipMode === 'pct' ? '%' : '$'})
+                      Tip ({tipMode === 'pct' ? '%' : getCurrencySymbol(currency).trim()})
                     </label>
                     <button
                       type="button"
@@ -1037,7 +1208,7 @@ function AddExpense({ members, subgroups = [], expense, isDuplicate = false, ada
                       style={{ width: 'auto', padding: '1px 6px', fontSize: '0.68rem' }}
                       onClick={() => setTipMode(m => (m === 'pct' ? 'amt' : 'pct'))}
                     >
-                      Use {tipMode === 'pct' ? '$' : '%'}
+                      Use {tipMode === 'pct' ? getCurrencySymbol(currency).trim() : '%'}
                     </button>
                   </div>
                   {tipMode === 'pct' ? (
@@ -1078,7 +1249,7 @@ function AddExpense({ members, subgroups = [], expense, isDuplicate = false, ada
                     <span className="member-dot" style={{ background: m?.color }} />
                     <span style={{ flex: 1, fontWeight: 500 }}>
                       {m?.name}
-                      {showSum && <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginLeft: 5 }}>= ${parsed.toFixed(2)}</span>}
+                      {showSum && <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginLeft: 5 }}>= {formatMoney(parsed, currency)}</span>}
                     </span>
                     <input
                       type="text"
@@ -1170,16 +1341,16 @@ function AddExpense({ members, subgroups = [], expense, isDuplicate = false, ada
               {itemizedSummary.subtotal > 0 && (
                 <div style={{ marginTop: 10, paddingTop: 8, borderTop: '1px solid var(--border)', fontSize: '0.78rem', color: 'var(--text-dim)', display: 'flex', flexDirection: 'column', gap: 4 }}>
                   <div>
-                    Subtotal: <strong style={{ color: 'var(--text)' }}>${itemizedSummary.subtotal.toFixed(2)}</strong>
-                    {' · '}Tax{taxMode === 'pct' ? ` (${itemizedSummary.taxRate}%)` : ''}: <strong style={{ color: 'var(--text)' }}>${itemizedSummary.taxAmt.toFixed(2)}</strong>
-                    {' · '}Tip{tipMode === 'pct' ? ` (${itemizedSummary.tipRate}%)` : ''}: <strong style={{ color: 'var(--text)' }}>${itemizedSummary.tipAmt.toFixed(2)}</strong>
+                    Subtotal: <strong style={{ color: 'var(--text)' }}>{formatMoney(itemizedSummary.subtotal, currency)}</strong>
+                    {' · '}Tax{taxMode === 'pct' ? ` (${itemizedSummary.taxRate}%)` : ''}: <strong style={{ color: 'var(--text)' }}>{formatMoney(itemizedSummary.taxAmt, currency)}</strong>
+                    {' · '}Tip{tipMode === 'pct' ? ` (${itemizedSummary.tipRate}%)` : ''}: <strong style={{ color: 'var(--text)' }}>{formatMoney(itemizedSummary.tipAmt, currency)}</strong>
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
                     <span>
-                      Computed total: <strong style={{ color: 'var(--text)' }}>${itemizedSummary.computedTotal.toFixed(2)}</strong>
+                      Computed total: <strong style={{ color: 'var(--text)' }}>{formatMoney(itemizedSummary.computedTotal, currency)}</strong>
                       {parseFloat(amount) > 0 && Math.abs(parseFloat(amount) - itemizedSummary.computedTotal) >= 0.01 && (
                         <span style={{ marginLeft: 6, color: 'var(--yellow, #eab308)' }}>
-                          (bill ${parseFloat(amount).toFixed(2)} — reconciled pro rata)
+                          (bill {formatMoney(parseFloat(amount), currency)} — reconciled pro rata)
                         </span>
                       )}
                     </span>
@@ -1190,7 +1361,7 @@ function AddExpense({ members, subgroups = [], expense, isDuplicate = false, ada
                         style={{ width: 'auto' }}
                         onClick={() => setAmount(itemizedSummary.computedTotal.toFixed(2))}
                       >
-                        Use ${itemizedSummary.computedTotal.toFixed(2)} as Amount
+                        Use {formatMoney(itemizedSummary.computedTotal, currency)} as Amount
                       </button>
                     )}
                   </div>
@@ -1305,18 +1476,33 @@ function AddExpense({ members, subgroups = [], expense, isDuplicate = false, ada
             </>
           )}
 
-          {splitType === 'exact' && effectiveSplitAmong.map(id => {
-            const m = members?.find(m => m.id === id);
-            return (
-              <div key={id} className="share-section">
-                <span className="member-dot" style={{ background: m?.color }} />
-                <span style={{ flex: 1, fontWeight: 500 }}>{m?.name}</span>
-                <NumberInput step="0.01" min="0" placeholder="0.00" style={{ width: 130 }}
-                  value={exactAmounts[id] || ''}
-                  onChange={e => setExactAmounts(prev => ({ ...prev, [id]: parseFloat(e.target.value) || 0 }))} />
-              </div>
-            );
-          })}
+          {splitType === 'exact' && (
+            <>
+              {isForeignCurrency && hasValidRate && (
+                <div style={{ fontSize: '0.75rem', color: 'var(--text-dim)', marginBottom: 6 }}>
+                  {t('currency.exactInBaseHint', {
+                    base: baseCurrency,
+                    total: formatMoney(
+                      Math.round((payers.length > 0 ? payers.reduce((s, p) => s + (parseFloat(p.amount) || 0), 0) : (parseFloat(amount) || 0)) * parsedRate * 100) / 100,
+                      baseCurrency
+                    ),
+                  })}
+                </div>
+              )}
+              {effectiveSplitAmong.map(id => {
+                const m = members?.find(m => m.id === id);
+                return (
+                  <div key={id} className="share-section">
+                    <span className="member-dot" style={{ background: m?.color }} />
+                    <span style={{ flex: 1, fontWeight: 500 }}>{m?.name}</span>
+                    <NumberInput step="0.01" min="0" placeholder="0.00" style={{ width: 130 }}
+                      value={exactAmounts[id] || ''}
+                      onChange={e => setExactAmounts(prev => ({ ...prev, [id]: parseFloat(e.target.value) || 0 }))} />
+                  </div>
+                );
+              })}
+            </>
+          )}
 
           {splitType === 'percentage' && effectiveSplitAmong.map(id => {
             const m = members?.find(m => m.id === id);
@@ -1349,7 +1535,7 @@ function AddExpense({ members, subgroups = [], expense, isDuplicate = false, ada
                         <span className="member-dot" style={{ background: m?.color }} /> {m?.name || id}
                         {pDays != null && pDays > 0 && <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginLeft: 4 }}>({pDays}d)</span>}
                         {preTax > 0 && headedGroups.length === 0 && (
-                          <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginLeft: 4 }}>(pre-tax ${preTax.toFixed(2)})</span>
+                          <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginLeft: 4 }}>(pre-tax {formatMoney(preTax, currency)})</span>
                         )}
                         {headedGroups.length > 0 && (
                           <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginLeft: 4 }}>
@@ -1357,17 +1543,19 @@ function AddExpense({ members, subgroups = [], expense, isDuplicate = false, ada
                           </span>
                         )}
                       </span>
-                      <span style={{ fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>${share.toFixed(2)}</span>
+                      <span style={{ fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>{formatMoney(share, baseCurrency)}</span>
                     </div>
                   );
                 })}
                 <div style={{ borderTop: '1px solid var(--border)', marginTop: 6, paddingTop: 6, display: 'flex', justifyContent: 'space-between', fontWeight: 700, fontSize: '0.84rem' }}>
                   <span>Total</span>
-                  <span>${Object.values(finalPreview).reduce((s, v) => s + v, 0).toFixed(2)}</span>
+                  <span>{formatMoney(Object.values(finalPreview).reduce((s, v) => s + v, 0), baseCurrency)}</span>
                 </div>
               </div>
 
-              {previewAndBreakdown.breakdown && (
+              {previewAndBreakdown.breakdown && (() => {
+                const baseTotal = Object.values(finalPreview).reduce((s, v) => s + v, 0);
+                return (
                 <div className="breakdown">
                   <div className="breakdown-title">
                     {previewAndBreakdown.breakdown.method === 'daily' ? '🧮 Daily Split' : '🧮 Proportional'}
@@ -1377,15 +1565,15 @@ function AddExpense({ members, subgroups = [], expense, isDuplicate = false, ada
                     return <>
                       <div className="breakdown-summary">
                         {b.occupiedDayCount} occupied day{b.occupiedDayCount !== 1 ? 's' : ''} of {b.totalDays}
-                        {' · '}<strong style={{ color: 'var(--text)' }}>${parseFloat(amount).toFixed(2)} ÷ {b.occupiedDayCount} = ${b.perDayCost.toFixed(2)}/day</strong>
+                        {' · '}<strong style={{ color: 'var(--text)' }}>{formatMoney(baseTotal, baseCurrency)} ÷ {b.occupiedDayCount} = {formatMoney(b.perDayCost, baseCurrency)}/day</strong>
                       </div>
                       {b.dayDetail.map(dd => (
                         <div key={dd.day} className="breakdown-line">
                           <strong style={{ color: 'var(--text)', fontWeight: 600 }}>{fmtDayLabel(dd.day)}</strong>: {dd.names.join(', ')}
-                          {' — '}<span style={{ color: 'var(--text)' }}>${dd.perDayCost.toFixed(2)} ÷ {dd.count} = ${dd.sharePerPerson.toFixed(2)} each</span>
+                          {' — '}<span style={{ color: 'var(--text)' }}>{formatMoney(dd.perDayCost, baseCurrency)} ÷ {dd.count} = {formatMoney(dd.sharePerPerson, baseCurrency)} each</span>
                         </div>
                       ))}
-                      {b.roundingNote && <div className="breakdown-note">⚡ ${Math.abs(b.roundingNote.amount).toFixed(2)} {b.roundingNote.direction} {b.roundingNote.recipient} (rounding)</div>}
+                      {b.roundingNote && <div className="breakdown-note">⚡ {formatMoney(Math.abs(b.roundingNote.amount), baseCurrency)} {b.roundingNote.direction} {b.roundingNote.recipient} (rounding)</div>}
                     </>;
                   })()}
                   {previewAndBreakdown.breakdown.method === 'proportional' && (() => {
@@ -1393,18 +1581,19 @@ function AddExpense({ members, subgroups = [], expense, isDuplicate = false, ada
                     return <>
                       <div className="breakdown-summary">
                         {b.totalPersonDays} person-days
-                        {' · '}<strong style={{ color: 'var(--text)' }}>${parseFloat(amount).toFixed(2)} ÷ {b.totalPersonDays} = ${b.perOccupiedDay.toFixed(2)}/day</strong>
+                        {' · '}<strong style={{ color: 'var(--text)' }}>{formatMoney(baseTotal, baseCurrency)} ÷ {b.totalPersonDays} = {formatMoney(b.perOccupiedDay, baseCurrency)}/day</strong>
                       </div>
                       {b.personDetail.map(pd => (
                         <div key={pd.id} className="breakdown-line">
-                          <strong style={{ color: 'var(--text)', fontWeight: 600 }}>{pd.name}</strong>: {pd.days}d × ${pd.rate.toFixed(2)} = <strong style={{ color: 'var(--text)' }}>${pd.rounded.toFixed(2)}</strong>
+                          <strong style={{ color: 'var(--text)', fontWeight: 600 }}>{pd.name}</strong>: {pd.days}d × {formatMoney(pd.rate, baseCurrency)} = <strong style={{ color: 'var(--text)' }}>{formatMoney(pd.rounded, baseCurrency)}</strong>
                         </div>
                       ))}
-                      {b.roundingNote && <div className="breakdown-note">⚡ ${Math.abs(b.roundingNote.amount).toFixed(2)} {b.roundingNote.direction} {b.roundingNote.recipient} (rounding)</div>}
+                      {b.roundingNote && <div className="breakdown-note">⚡ {formatMoney(Math.abs(b.roundingNote.amount), baseCurrency)} {b.roundingNote.direction} {b.roundingNote.recipient} (rounding)</div>}
                     </>;
                   })()}
                 </div>
-              )}
+                );
+              })()}
             </>
           )}
 

@@ -13,6 +13,7 @@
     "./colors": "./src/colors.js",
     "./splits": "./src/splits.js",
     "./validators": "./src/validators.js",
-    "./categories": "./src/categories.js"
+    "./categories": "./src/categories.js",
+    "./currencies": "./src/currencies.js"
   }
 }

@@ -106,6 +106,7 @@ export const api = {
   addExpense: (code, data) => memberRequest(code, `/groups/${code}/expenses`, { method: 'POST', body: JSON.stringify(data) }),
   editExpense: (code, id, data) => memberRequest(code, `/groups/${code}/expenses/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
   deleteExpense: (code, id) => memberRequest(code, `/groups/${code}/expenses/${id}`, { method: 'DELETE' }),
+  getExchangeRate: (from, to) => request(`/exchange-rate?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`),
 
   addSettlement: (code, data) => memberRequest(code, `/groups/${code}/settlements`, { method: 'POST', body: JSON.stringify(data) }),
   confirmSettlement: (code, id, status) => memberRequest(code, `/groups/${code}/settlements/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) }),

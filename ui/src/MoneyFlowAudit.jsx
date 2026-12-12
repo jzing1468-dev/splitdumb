@@ -1,12 +1,18 @@
 import { useState, useMemo, useRef, useEffect } from 'react';
 import { calculateSimplifiedDebts } from '@splitdumb/core/debts';
+import { DEFAULT_CURRENCY, getCurrencySymbol } from '@splitdumb/core/currencies';
 import { useI18n } from './i18n';
 
-const fmt = (n) => '$' + Math.abs(Number(n) || 0).toLocaleString('en-US', {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
-const fmtSigned = (n) => (n > 0.005 ? '+' : n < -0.005 ? '−' : '') + fmt(n);
+const ZERO_DEC = new Set(['JPY', 'KRW', 'VND', 'IDR']);
+const makeFmt = (currency = DEFAULT_CURRENCY) => (n) => {
+  const abs = Math.abs(Number(n) || 0);
+  const decimals = ZERO_DEC.has(currency) && Math.abs(abs - Math.round(abs)) < 0.005 ? 0 : 2;
+  return getCurrencySymbol(currency) + abs.toLocaleString('en-US', {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  });
+};
+const makeFmtSigned = (fmt) => (n) => (n > 0.005 ? '+' : n < -0.005 ? '−' : '') + fmt(n);
 const initials = (name) => String(name || '?').trim().slice(0, 2);
 
 function parsePayers(exp) {
@@ -33,7 +39,10 @@ export default function MoneyFlowAudit({
   transactions = [],
   actor = null,
   coveredByHead = {},
+  baseCurrency = DEFAULT_CURRENCY,
 }) {
+  const fmt = useMemo(() => makeFmt(baseCurrency), [baseCurrency]);
+  const fmtSigned = useMemo(() => makeFmtSigned(fmt), [fmt]);
   const { t } = useI18n();
   const [mode, setMode] = useState('audit'); // 'audit' | 'remaining' | 'pre'
   const [selectedMemberId, setSelectedMemberId] = useState(null);

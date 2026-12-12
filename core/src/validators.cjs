@@ -315,6 +315,20 @@ function validateSubgroup(data) {
   return null;
 }
 
+function validateCurrency(code) {
+  if (typeof code !== 'string' || !/^[A-Z]{3}$/.test(code.trim().toUpperCase())) {
+    return 'Currency must be a 3-letter ISO code (e.g. USD, EUR, JPY)';
+  }
+  return null;
+}
+
+function validateExchangeRate(rate) {
+  if (typeof rate !== 'number' || !Number.isFinite(rate) || rate <= 0) {
+    return 'Exchange rate must be a positive number';
+  }
+  return null;
+}
+
 module.exports = {
   validateGroupName, validateMemberName, validateExpense, validateSettlement,
   validateNote, validateNotePatch,
@@ -323,5 +337,6 @@ module.exports = {
   validateList, validateListPatch,
   validateListItem, validateListItemPatch,
   validateSubgroup,
+  validateCurrency, validateExchangeRate,
   LIST_KINDS, TRAVEL_STATUSES,
 };

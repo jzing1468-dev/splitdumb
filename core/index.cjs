@@ -7,9 +7,13 @@ const { nameToColor, nextColorForGroup } = require("./src/colors.cjs");
 const { validateGroupName, validateMemberName, validateExpense, validateSettlement, validateNote, validateNotePatch,
   validateStay, validateStayPatch, validateTravelPlan, validateTravelPlanPatch,
   validateList, validateListPatch, validateListItem, validateListItemPatch,
-  validateSubgroup,
+  validateSubgroup, validateCurrency, validateExchangeRate,
   LIST_KINDS, TRAVEL_STATUSES } = require("./src/validators.cjs");
 const { CATEGORIES, CATEGORY_MAP } = require("./src/categories.cjs");
+const {
+  DEFAULT_CURRENCY, CURRENCIES, CURRENCY_MAP,
+  normalizeCurrencyCode, isValidCurrencyCode, getCurrencySymbol, formatMoney, formatSignedMoney,
+} = require("./src/currencies.cjs");
 
 module.exports = {
   calculateSplits,
@@ -34,8 +38,18 @@ module.exports = {
   validateListItem,
   validateListItemPatch,
   validateSubgroup,
+  validateCurrency,
+  validateExchangeRate,
   LIST_KINDS,
   TRAVEL_STATUSES,
   CATEGORIES,
   CATEGORY_MAP,
+  DEFAULT_CURRENCY,
+  CURRENCIES,
+  CURRENCY_MAP,
+  normalizeCurrencyCode,
+  isValidCurrencyCode,
+  getCurrencySymbol,
+  formatMoney,
+  formatSignedMoney,
 };
