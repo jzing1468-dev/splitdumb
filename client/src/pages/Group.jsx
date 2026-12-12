@@ -228,6 +228,8 @@ function Group() {
     roster_locked: !!group.roster_locked,
     retention_mode: group.retention_mode || 'auto_archive',
     default_lang: group.default_lang || 'en',
+    base_currency: group.base_currency || 'USD',
+    currency_mode: group.currency_mode === 'variable' ? 'variable' : 'fixed',
     is_archived: !!group.is_archived,
     expires_at: group.expires_at || null,
     invite_token: group.invite_token || null,
