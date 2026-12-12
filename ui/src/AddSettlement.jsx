@@ -283,7 +283,7 @@ function AddSettlement({ members, debts, balances = null, baseCurrency = DEFAULT
             )}
           </div>
 
-          {currencyMode === 'fixed' && Boolean(adapter?.getExchangeRate) && (
+          {Boolean(adapter?.getExchangeRate) && (
             <div className="form-group">
               <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: '0.84rem', fontWeight: 500 }}>
                 <input

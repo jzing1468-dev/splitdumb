@@ -701,7 +701,7 @@ function GroupPage({
     : 1;
   const parsedSettleRate = parseFloat(settleExchangeRate);
   const hasValidSettleRate = Number.isFinite(parsedSettleRate) && parsedSettleRate > 0;
-  const isSettleConverting = currencyMode === 'fixed' && settleConvertEnabled && settleTargetCurrency !== baseCurrency && hasValidSettleRate;
+  const isSettleConverting = Boolean(adapter?.getExchangeRate) && settleConvertEnabled && settleTargetCurrency !== baseCurrency && hasValidSettleRate;
 
   const fetchSettleRate = async (toCur) => {
     if (!adapter?.getExchangeRate || !toCur || toCur === baseCurrency) return;
@@ -2143,7 +2143,7 @@ function GroupPage({
             return (
             <div className="tab-panel" key="debts-panel">
               {/* Sub-View Tabs (List | Flow & Audit) */}
-              <div className="sub-tabs-row">
+              <div className="sub-tabs-row" style={{ flexWrap: 'wrap', gap: 8 }}>
                 <div className="sub-tabs" role="tablist" aria-label="Settle views">
                   <button
                     type="button"
@@ -2164,22 +2164,41 @@ function GroupPage({
                     {t('gp.tabSettleFlow')}
                   </button>
                 </div>
-                {(currencyMode === 'variable' || baseCurrency !== DEFAULT_CURRENCY) && (
-                  <span
-                    style={{
-                      fontSize: '0.74rem',
-                      fontWeight: 600,
-                      color: 'var(--text-dim)',
-                      background: 'var(--surface2)',
-                      border: '1px solid var(--border)',
-                      borderRadius: '999px',
-                      padding: '3px 10px',
-                      whiteSpace: 'nowrap',
-                    }}
-                  >
-                    {t('settle.currencyBadge', { currency: baseCurrency })}
-                  </span>
-                )}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginLeft: 'auto' }}>
+                  {settleSub === 'list' && Boolean(adapter?.getExchangeRate) && allTx.length > 0 ? (
+                    <button
+                      type="button"
+                      className={`btn btn-xs ${settleConvertEnabled ? 'btn-primary' : 'btn-secondary'}`}
+                      style={{ width: 'auto', borderRadius: '999px', padding: '4px 10px', fontSize: '0.74rem', whiteSpace: 'nowrap' }}
+                      aria-pressed={settleConvertEnabled}
+                      title={t('settle.convertToggle')}
+                      onClick={() => handleToggleSettleConvert(!settleConvertEnabled)}
+                    >
+                      {settleConvertEnabled
+                        ? `${baseCurrency} → ${settleTargetCurrency} ×`
+                        : ((currencyMode === 'variable' || baseCurrency !== DEFAULT_CURRENCY)
+                            ? `${baseCurrency} ⇄ ${t('settle.convertShort')}`
+                            : `⇄ ${t('settle.convertShort')}`)}
+                    </button>
+                  ) : (
+                    (currencyMode === 'variable' || baseCurrency !== DEFAULT_CURRENCY) && (
+                      <span
+                        style={{
+                          fontSize: '0.74rem',
+                          fontWeight: 600,
+                          color: 'var(--text-dim)',
+                          background: 'var(--surface2)',
+                          border: '1px solid var(--border)',
+                          borderRadius: '999px',
+                          padding: '3px 10px',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {t('settle.currencyBadge', { currency: baseCurrency })}
+                      </span>
+                    )
+                  )}
+                </div>
               </div>
 
               {settleSub === 'flow' ? (
@@ -2202,65 +2221,54 @@ function GroupPage({
                 </div>
               ) : (
                 <>
-                  {currencyMode === 'fixed' && Boolean(adapter?.getExchangeRate) && allTx.length > 0 && (
-                    <div className="card" style={{ padding: '10px 14px' }}>
-                      <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: '0.84rem', fontWeight: 500 }}>
+                  {Boolean(adapter?.getExchangeRate) && allTx.length > 0 && settleConvertEnabled && (
+                    <div className="card" style={{ padding: '8px 12px', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                        <label className="form-label" style={{ margin: 0, fontSize: '0.76rem', whiteSpace: 'nowrap' }}>
+                          {t('settle.convertTarget')}
+                        </label>
+                        <select
+                          className="form-input"
+                          style={{ width: 'auto', minWidth: 90, padding: '3px 8px', fontSize: '0.8rem' }}
+                          value={settleTargetCurrency}
+                          onChange={e => handleSettleTargetChange(e.target.value)}
+                        >
+                          {CURRENCIES.filter(c => c.code !== baseCurrency).map(c => (
+                            <option key={c.code} value={c.code}>{c.code} ({c.symbol.trim()})</option>
+                          ))}
+                        </select>
+                        <label className="form-label" style={{ margin: 0, fontSize: '0.76rem', whiteSpace: 'nowrap' }}>
+                          {t('currency.exchangeRate')}
+                        </label>
                         <input
-                          type="checkbox"
-                          checked={settleConvertEnabled}
-                          onChange={e => handleToggleSettleConvert(e.target.checked)}
+                          type="number"
+                          inputMode="decimal"
+                          step="0.000001"
+                          min="0.000001"
+                          className="form-input"
+                          style={{ width: 104, padding: '3px 8px', fontSize: '0.8rem' }}
+                          placeholder="1.00"
+                          value={settleExchangeRate}
+                          onChange={e => { setSettleExchangeRate(e.target.value); setSettleRateError(''); }}
                         />
-                        <span>{t('settle.convertToggle')}</span>
-                      </label>
-                      {settleConvertEnabled && (
-                        <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                            <label className="form-label" style={{ margin: 0, fontSize: '0.78rem', whiteSpace: 'nowrap' }}>
-                              {t('settle.convertTarget')}
-                            </label>
-                            <select
-                              className="form-input"
-                              style={{ width: 'auto', minWidth: 96, padding: '4px 8px', fontSize: '0.82rem' }}
-                              value={settleTargetCurrency}
-                              onChange={e => handleSettleTargetChange(e.target.value)}
-                            >
-                              {CURRENCIES.filter(c => c.code !== baseCurrency).map(c => (
-                                <option key={c.code} value={c.code}>{c.code} ({c.symbol.trim()})</option>
-                              ))}
-                            </select>
-                            <label className="form-label" style={{ margin: 0, fontSize: '0.78rem', whiteSpace: 'nowrap' }}>
-                              {t('currency.exchangeRate')}
-                            </label>
-                            <input
-                              type="number"
-                              step="0.000001"
-                              min="0.000001"
-                              className="form-input"
-                              style={{ width: 110, padding: '4px 8px', fontSize: '0.82rem' }}
-                              placeholder="1.00"
-                              value={settleExchangeRate}
-                              onChange={e => { setSettleExchangeRate(e.target.value); setSettleRateError(''); }}
-                            />
-                            {adapter?.getExchangeRate && (
-                              <button
-                                type="button"
-                                className="btn btn-secondary btn-xs"
-                                style={{ width: 'auto', whiteSpace: 'nowrap' }}
-                                disabled={fetchingSettleRate}
-                                onClick={() => fetchSettleRate(settleTargetCurrency)}
-                              >
-                                {fetchingSettleRate ? t('currency.fetching') : `↻ ${t('currency.fetchRate')}`}
-                              </button>
-                            )}
-                          </div>
-                          {settleRateError && (
-                            <div style={{ fontSize: '0.75rem', color: 'var(--danger, #e5534b)' }}>{settleRateError}</div>
-                          )}
-                          {hasValidSettleRate && (
-                            <div style={{ fontSize: '0.75rem', color: 'var(--text-dim)' }}>
-                              {t('currency.rateHint', { from: baseCurrency, rate: parsedSettleRate, to: settleTargetCurrency })}
-                            </div>
-                          )}
+                        {adapter?.getExchangeRate && (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-xs"
+                            style={{ width: 'auto', whiteSpace: 'nowrap' }}
+                            disabled={fetchingSettleRate}
+                            onClick={() => fetchSettleRate(settleTargetCurrency)}
+                          >
+                            {fetchingSettleRate ? t('currency.fetching') : `↻ ${t('currency.fetchRate')}`}
+                          </button>
+                        )}
+                      </div>
+                      {settleRateError && (
+                        <div style={{ fontSize: '0.74rem', color: 'var(--danger, #e5534b)' }}>{settleRateError}</div>
+                      )}
+                      {hasValidSettleRate && (
+                        <div style={{ fontSize: '0.74rem', color: 'var(--text-dim)' }}>
+                          {t('currency.rateHint', { from: baseCurrency, rate: parsedSettleRate, to: settleTargetCurrency })}
                         </div>
                       )}
                     </div>
