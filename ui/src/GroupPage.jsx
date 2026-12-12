@@ -301,6 +301,22 @@ function GroupPage({
   const askConfirm = (title, message, action, confirmLabel = 'Confirm') =>
     setConfirmDialog({ title, message, action, confirmLabel });
 
+  const baseCurrency = group?.base_currency || DEFAULT_CURRENCY;
+  const currencyMode = group?.currency_mode === 'variable' ? 'variable' : 'fixed';
+  const defaultSettleTarget = baseCurrency === DEFAULT_CURRENCY ? 'EUR' : DEFAULT_CURRENCY;
+  const [settleConvertEnabled, setSettleConvertEnabled] = useState(false);
+  const [settleTargetCurrency, setSettleTargetCurrency] = useState(defaultSettleTarget);
+  const [settleExchangeRate, setSettleExchangeRate] = useState('');
+  const [fetchingSettleRate, setFetchingSettleRate] = useState(false);
+  const [settleRateError, setSettleRateError] = useState('');
+  const settleRateReqRef = useRef(0);
+
+  useEffect(() => {
+    setSettleTargetCurrency(prev => (prev === baseCurrency ? (baseCurrency === DEFAULT_CURRENCY ? 'EUR' : DEFAULT_CURRENCY) : prev));
+    setSettleExchangeRate('');
+    setSettleRateError('');
+  }, [baseCurrency]);
+
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     try { localStorage.setItem('splitdumb_theme', theme); } catch {}
@@ -674,22 +690,6 @@ function GroupPage({
   const progressPct = (confirmedPaid + pendingTotal + disputedTotal + outstandingTotal) > 0
     ? confirmedPaid / (confirmedPaid + pendingTotal + disputedTotal + outstandingTotal)
     : 1;
-  const baseCurrency = group?.base_currency || DEFAULT_CURRENCY;
-  const currencyMode = group?.currency_mode === 'variable' ? 'variable' : 'fixed';
-  const defaultSettleTarget = baseCurrency === DEFAULT_CURRENCY ? 'EUR' : DEFAULT_CURRENCY;
-  const [settleConvertEnabled, setSettleConvertEnabled] = useState(false);
-  const [settleTargetCurrency, setSettleTargetCurrency] = useState(defaultSettleTarget);
-  const [settleExchangeRate, setSettleExchangeRate] = useState('');
-  const [fetchingSettleRate, setFetchingSettleRate] = useState(false);
-  const [settleRateError, setSettleRateError] = useState('');
-  const settleRateReqRef = useRef(0);
-
-  useEffect(() => {
-    setSettleTargetCurrency(prev => (prev === baseCurrency ? (baseCurrency === DEFAULT_CURRENCY ? 'EUR' : DEFAULT_CURRENCY) : prev));
-    setSettleExchangeRate('');
-    setSettleRateError('');
-  }, [baseCurrency]);
-
   const parsedSettleRate = parseFloat(settleExchangeRate);
   const hasValidSettleRate = Number.isFinite(parsedSettleRate) && parsedSettleRate > 0;
   const isSettleConverting = currencyMode === 'fixed' && settleConvertEnabled && settleTargetCurrency !== baseCurrency && hasValidSettleRate;
