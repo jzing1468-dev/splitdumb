@@ -96,30 +96,32 @@ function Home() {
                 <option value="zh">{t('home.langZh')}</option>
               </select>
             </div>
-            <div className="form-group">
-              <label className="form-label" htmlFor="home-currency-mode-select">{t('home.currencyMode')}</label>
-              <select
-                id="home-currency-mode-select"
-                className="form-input"
-                value={currencyMode}
-                onChange={e => setCurrencyMode(e.target.value)}
-              >
-                <option value="fixed">{t('home.currencyModeFixed')}</option>
-                <option value="variable">{t('home.currencyModeVariable')}</option>
-              </select>
-            </div>
-            <div className="form-group">
-              <label className="form-label" htmlFor="home-currency-select">{t('home.baseCurrency')}</label>
-              <select
-                id="home-currency-select"
-                className="form-input"
-                value={baseCurrency}
-                onChange={e => setBaseCurrency(e.target.value)}
-              >
-                {CURRENCIES.map(c => (
-                  <option key={c.code} value={c.code}>{c.code} ({c.symbol.trim()}) — {c.name}</option>
-                ))}
-              </select>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+              <div className="form-group">
+                <label className="form-label" htmlFor="home-currency-mode-select">{t('home.currencyMode')}</label>
+                <select
+                  id="home-currency-mode-select"
+                  className="form-input"
+                  value={currencyMode}
+                  onChange={e => setCurrencyMode(e.target.value)}
+                >
+                  <option value="fixed">{t('admin.currencyModeFixed')}</option>
+                  <option value="variable">{t('admin.currencyModeVariable')}</option>
+                </select>
+              </div>
+              <div className="form-group">
+                <label className="form-label" htmlFor="home-currency-select">{t('home.baseCurrency')}</label>
+                <select
+                  id="home-currency-select"
+                  className="form-input"
+                  value={baseCurrency}
+                  onChange={e => setBaseCurrency(e.target.value)}
+                >
+                  {CURRENCIES.map(c => (
+                    <option key={c.code} value={c.code}>{c.code} ({c.symbol.trim()})</option>
+                  ))}
+                </select>
+              </div>
             </div>
             {error && <div className="error" style={{ margin: '0 0 12px' }}>{error}</div>}
             <button className="btn btn-primary" type="submit" disabled={creating || !groupName.trim()}>

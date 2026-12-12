@@ -859,6 +859,14 @@ app.patch('/api/v1/groups/:code/settings', requireGroupManager, (req, res) => {
     if (curErr) {
       return res.status(400).json({ error: curErr });
     }
+    const currentBase = group.base_currency || DEFAULT_CURRENCY;
+    if (normCurrency !== currentBase) {
+      const hasForeignExp = getOnce('SELECT id FROM expenses WHERE group_id = ? AND currency IS NOT NULL LIMIT 1', group.id);
+      const hasConvertedSettle = getOnce('SELECT id FROM settlements WHERE group_id = ? AND settled_currency IS NOT NULL LIMIT 1', group.id);
+      if (hasForeignExp || hasConvertedSettle) {
+        return res.status(400).json({ error: 'Cannot change base currency while foreign-currency expenses or converted settlements exist' });
+      }
+    }
     sets.push('base_currency = ?');
     values.push(normCurrency);
     changes.base_currency = normCurrency;
@@ -1061,7 +1069,7 @@ app.delete('/api/v1/groups/:code/members/:id', async (req, res) => {
 
   if (!force && Math.abs(balance) > 0.01) {
     return res.status(400).json({
-      error: `Cannot remove ${member.name} — outstanding balance of $${balance.toFixed(2)}. Use ?force=true to override.`,
+      error: `Cannot remove ${member.name} — outstanding balance of ${formatMoney(balance, group.base_currency || DEFAULT_CURRENCY)}. Use ?force=true to override.`,
       balance
     });
   }
@@ -1369,6 +1377,20 @@ app.post('/api/v1/groups/:code/expenses', async (req, res) => {
     drEnd = nightData.drEnd;
   }
 
+  if (payers && payers.length > 0) {
+    if (!Array.isArray(payers)) return res.status(400).json({ error: 'payers must be an array' });
+    let payerSum = 0;
+    for (const p of payers) {
+      if (!p || !memberIds.has(p.member_id)) return res.status(400).json({ error: 'Each payer must be a group member' });
+      const pa = Number(p.amount);
+      if (!Number.isFinite(pa) || pa <= 0) return res.status(400).json({ error: 'Each payer must have an amount greater than 0' });
+      payerSum += pa;
+    }
+    if (Math.abs(payerSum - roundedAmount) > 0.01) {
+      return res.status(400).json({ error: `Payer amounts must sum to ${formatMoney(roundedAmount, group.base_currency || DEFAULT_CURRENCY)}` });
+    }
+  }
+
   try {
     const payersDataJson = payers && payers.length > 0 ? JSON.stringify(payers) : null;
 
@@ -1435,9 +1457,17 @@ app.patch('/api/v1/groups/:code/expenses/:id', async (req, res) => {
   }
 
   let newAmount = expense.amount;
+  let resolvedCurrencyFields = {
+    currency: expense.currency || null,
+    original_amount: expense.original_amount ?? null,
+    exchange_rate: expense.exchange_rate ?? null,
+  };
   const currencyTouched = currency !== undefined || original_amount !== undefined || exchange_rate !== undefined || amount !== undefined;
   if (currencyTouched) {
     const groupCurrency = group.base_currency || DEFAULT_CURRENCY;
+    if (expense.currency && expense.currency !== groupCurrency && amount !== undefined && currency === undefined && original_amount === undefined && exchange_rate === undefined) {
+      return res.status(400).json({ error: 'Update original_amount/exchange_rate or switch currency back to base currency to change amount' });
+    }
     const nextCurrency = currency !== undefined ? (currency ? normalizeCurrencyCode(currency) : null) : expense.currency;
     const nextOrig = original_amount !== undefined ? original_amount : expense.original_amount;
     const nextRate = exchange_rate !== undefined ? exchange_rate : expense.exchange_rate;
@@ -1447,10 +1477,15 @@ app.patch('/api/v1/groups/:code/expenses/:id', async (req, res) => {
       groupCurrency
     );
     if (resolvedMoney.error) return res.status(400).json({ error: resolvedMoney.error });
-    if (resolvedMoney.currency && (group.currency_mode || 'fixed') !== 'variable' && currency !== undefined) {
+    if (resolvedMoney.currency && (group.currency_mode || 'fixed') !== 'variable' && resolvedMoney.currency !== expense.currency) {
       return res.status(400).json({ error: 'Foreign currency expenses require variable currency mode' });
     }
     newAmount = resolvedMoney.amount;
+    resolvedCurrencyFields = {
+      currency: resolvedMoney.currency,
+      original_amount: resolvedMoney.original_amount,
+      exchange_rate: resolvedMoney.exchange_rate,
+    };
     updates.push('amount = ?', 'currency = ?', 'original_amount = ?', 'exchange_rate = ?');
     values.push(resolvedMoney.amount, resolvedMoney.currency, resolvedMoney.original_amount, resolvedMoney.exchange_rate);
   }
@@ -1497,6 +1532,10 @@ app.patch('/api/v1/groups/:code/expenses/:id', async (req, res) => {
     if (effectiveItemized === undefined && newType === 'itemized' && expense.itemized_data) {
       try { effectiveItemized = JSON.parse(expense.itemized_data); } catch {}
     }
+    let effectiveSharesInput = sharesInput;
+    if (effectiveSharesInput === undefined && newType === 'shares' && expense.shares_data) {
+      try { effectiveSharesInput = JSON.parse(expense.shares_data); } catch {}
+    }
     const effectiveHeadSubgroupIds = head_subgroup_ids !== undefined
       ? head_subgroup_ids
       : (Array.isArray(storedSubgroupMeta?.head_subgroup_ids) ? storedSubgroupMeta.head_subgroup_ids : []);
@@ -1518,7 +1557,7 @@ app.patch('/api/v1/groups/:code/expenses/:id', async (req, res) => {
 
     const roundedAmount = Math.round(newAmount * 100) / 100;
     const { shares: rawSplits, error: splitError } = calculateSplits(newType, roundedAmount, splitMemberIds, {
-      sharesInput,
+      sharesInput: effectiveSharesInput,
       nightsInput,
       nightsMode: nights_mode,
       dateRangeStart: date_range_start || expense.date_range_start,
@@ -1567,8 +1606,45 @@ app.patch('/api/v1/groups/:code/expenses/:id', async (req, res) => {
 
     // Handle payers_data
     if (payers !== undefined) {
+      if (payers && payers.length > 0) {
+        if (!Array.isArray(payers)) return res.status(400).json({ error: 'payers must be an array' });
+        let payerSum = 0;
+        for (const p of payers) {
+          if (!p || !memberIds.has(p.member_id)) return res.status(400).json({ error: 'Each payer must be a group member' });
+          const pa = Number(p.amount);
+          if (!Number.isFinite(pa) || pa <= 0) return res.status(400).json({ error: 'Each payer must have an amount greater than 0' });
+          payerSum += pa;
+        }
+        if (Math.abs(payerSum - roundedAmount) > 0.01) {
+          return res.status(400).json({ error: `Payer amounts must sum to ${formatMoney(roundedAmount, group.base_currency || DEFAULT_CURRENCY)}` });
+        }
+      }
       updates.push('payers_data = ?');
       values.push(payers && payers.length > 0 ? JSON.stringify(payers) : null);
+    } else if (Math.abs(roundedAmount - expense.amount) > 0.005 && expense.payers_data) {
+      try {
+        const oldPayers = JSON.parse(expense.payers_data);
+        if (Array.isArray(oldPayers) && oldPayers.length > 0) {
+          const oldSum = oldPayers.reduce((s, p) => s + (Number(p.amount) || 0), 0);
+          if (oldSum > 0) {
+            const rescaled = oldPayers.map(p => ({
+              member_id: p.member_id,
+              amount: Math.round(((Number(p.amount) || 0) / oldSum) * roundedAmount * 100) / 100,
+            }));
+            const newSum = rescaled.reduce((s, p) => s + p.amount, 0);
+            const remCents = Math.round((roundedAmount - newSum) * 100);
+            if (remCents !== 0) {
+              let maxIdx = 0;
+              for (let i = 1; i < rescaled.length; i++) {
+                if (rescaled[i].amount > rescaled[maxIdx].amount) maxIdx = i;
+              }
+              rescaled[maxIdx].amount = Math.round((rescaled[maxIdx].amount + remCents / 100) * 100) / 100;
+            }
+            updates.push('payers_data = ?');
+            values.push(JSON.stringify(rescaled));
+          }
+        }
+      } catch {}
     }
 
     // Handle shares_data
@@ -1620,6 +1696,7 @@ app.patch('/api/v1/groups/:code/expenses/:id', async (req, res) => {
     auditLog(req, 'update', 'expense', expense.id, {
       ...req.body,
       amount: newAmount,
+      ...(resolvedCurrencyFields.currency ? resolvedCurrencyFields : {}),
       payer: nextPayerName,
       prev_description: expense.description,
       prev_amount: expense.amount,
@@ -1784,12 +1861,17 @@ app.post('/api/v1/groups/:code/settlements', async (req, res) => {
       const rateErr = validateExchangeRate(exchange_rate);
       if (rateErr) return res.status(400).json({ error: rateErr });
       const computedSettled = Math.round(amount * exchange_rate * 100) / 100;
-      const candidateAmt = settled_amount !== undefined && settled_amount !== null ? Number(settled_amount) : computedSettled;
-      if (!Number.isFinite(candidateAmt) || candidateAmt <= 0) {
+      if (computedSettled <= 0) {
         return res.status(400).json({ error: 'Converted settlement amount must be greater than 0' });
       }
+      if (settled_amount !== undefined && settled_amount !== null) {
+        const candidateAmt = Number(settled_amount);
+        if (!Number.isFinite(candidateAmt) || candidateAmt <= 0 || Math.abs(candidateAmt - computedSettled) > 0.02) {
+          return res.status(400).json({ error: 'Converted settlement amount does not match amount × exchange_rate' });
+        }
+      }
       resolvedSettledCurrency = normSettled;
-      resolvedSettledAmount = Math.round(candidateAmt * 100) / 100;
+      resolvedSettledAmount = computedSettled;
       resolvedSettledRate = exchange_rate;
     }
   }

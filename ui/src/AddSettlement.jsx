@@ -281,7 +281,7 @@ function AddSettlement({ members, debts, balances = null, baseCurrency = DEFAULT
             )}
           </div>
 
-          {currencyMode === 'fixed' && (
+          {currencyMode === 'fixed' && Boolean(adapter?.getExchangeRate) && (
             <div className="form-group">
               <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: '0.84rem', fontWeight: 500 }}>
                 <input
@@ -293,7 +293,7 @@ function AddSettlement({ members, debts, balances = null, baseCurrency = DEFAULT
               </label>
               {convertEnabled && (
                 <div style={{ marginTop: 8, padding: '8px 10px', borderRadius: 8, background: 'var(--bg-elevated, rgba(255,255,255,0.04))', border: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                     <label className="form-label" style={{ margin: 0, fontSize: '0.78rem', whiteSpace: 'nowrap' }}>
                       {t('settle.convertTarget')}
                     </label>
@@ -308,11 +308,15 @@ function AddSettlement({ members, debts, balances = null, baseCurrency = DEFAULT
                       ))}
                     </select>
                   </div>
-                  <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                     <label className="form-label" style={{ margin: 0, fontSize: '0.78rem', whiteSpace: 'nowrap' }}>
                       {t('currency.exchangeRate')}
                     </label>
-                    <NumberInput
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      className="form-input"
+                      style={{ flex: '1 1 110px', minWidth: 96, padding: '6px 10px' }}
                       step="0.000001"
                       min="0.000001"
                       placeholder="1.00"
@@ -325,7 +329,7 @@ function AddSettlement({ members, debts, balances = null, baseCurrency = DEFAULT
                         className="btn btn-secondary btn-xs"
                         disabled={fetchingRate}
                         onClick={() => fetchRate(targetCurrency)}
-                        style={{ whiteSpace: 'nowrap' }}
+                        style={{ width: 'auto', whiteSpace: 'nowrap' }}
                       >
                         {fetchingRate ? t('currency.fetching') : `↻ ${t('currency.fetchRate')}`}
                       </button>

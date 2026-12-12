@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect, useLayoutEffect, useRef } from 'react';
 import { CATEGORY_MAP } from '@splitdumb/core/categories';
-import { CURRENCIES, DEFAULT_CURRENCY, formatMoney, formatSignedMoney } from '@splitdumb/core/currencies';
+import { CURRENCIES, DEFAULT_CURRENCY, formatMoney, formatSignedMoney, getCurrencySymbol } from '@splitdumb/core/currencies';
 import AddExpense from './AddExpense';
 import AddSettlement from './AddSettlement';
 import IdentityPicker from './IdentityPicker';
@@ -102,6 +102,9 @@ function describeAuditEntry(entry, members, baseCurrency = DEFAULT_CURRENCY) {
       badgeKind = 'delete';
       summary = 'cancelled settlement';
     }
+    if (ch.settled_currency && ch.settled_amount != null) {
+      subDetails.push(`Paid as ${formatMoney(ch.settled_amount, ch.settled_currency)}${ch.exchange_rate ? ` (@ ${ch.exchange_rate})` : ''}`);
+    }
     if (ch.previous_status && ch.status && ch.previous_status !== ch.status) {
       subDetails.push(`Status: ${strVal(ch.previous_status)} → ${strVal(ch.status)}`);
     } else if (action === 'delete' && ch.previous_status) {
@@ -153,6 +156,9 @@ function describeAuditEntry(entry, members, baseCurrency = DEFAULT_CURRENCY) {
       }
     }
     const meta = [];
+    if (ch.currency && ch.original_amount != null) {
+      meta.push(`${formatMoney(ch.original_amount, ch.currency)}${ch.exchange_rate ? ` @ ${ch.exchange_rate}` : ''}`);
+    }
     if (ch.date) meta.push(strVal(ch.date));
     if (ch.split_type) meta.push(strVal(ch.split_type));
     if (ch.category) meta.push(strVal(ch.category));
@@ -312,10 +318,13 @@ function GroupPage({
   const settleRateReqRef = useRef(0);
 
   useEffect(() => {
-    setSettleTargetCurrency(prev => (prev === baseCurrency ? (baseCurrency === DEFAULT_CURRENCY ? 'EUR' : DEFAULT_CURRENCY) : prev));
+    settleRateReqRef.current += 1;
+    setFetchingSettleRate(false);
+    setSettleConvertEnabled(false);
+    setSettleTargetCurrency(baseCurrency === DEFAULT_CURRENCY ? 'EUR' : DEFAULT_CURRENCY);
     setSettleExchangeRate('');
     setSettleRateError('');
-  }, [baseCurrency]);
+  }, [group?.code, baseCurrency]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -890,8 +899,14 @@ function GroupPage({
         if (toMember?.venmo_link) payHints.push(`Venmo: ${toMember.venmo_link}`);
         if (toMember?.zelle_handle) payHints.push(`Zelle: ${toMember.zelle_handle}`);
         const suffix = payHints.length > 0 ? ` (${payHints.join(' / ')})` : '';
-        lines.push(`• ${d.from.name} pays ${d.to.name} ${fmtMoney(d.amount)}${suffix}`);
+        const convPart = isSettleConverting
+          ? ` (≈ ${formatMoney(Math.round(d.amount * parsedSettleRate * 100) / 100, settleTargetCurrency)})`
+          : '';
+        lines.push(`• ${d.from.name} pays ${d.to.name} ${fmtMoney(d.amount)}${convPart}${suffix}`);
       });
+      if (isSettleConverting) {
+        lines.push('', `Rate: 1 ${baseCurrency} = ${parsedSettleRate} ${settleTargetCurrency}`);
+      }
     }
     const ok = await copyText(lines.join('\n'));
     if (ok) {
@@ -997,7 +1012,7 @@ function GroupPage({
     const desc = qaDesc.trim();
     const amt = parseFloat(qaAmt);
     if (!desc) { setError('Enter a description for Quick Add'); return; }
-    if (!amt || amt <= 0) { setError('Enter an amount > $0 for Quick Add'); return; }
+    if (!amt || amt <= 0) { setError(`Enter an amount > ${getCurrencySymbol(baseCurrency)}0 for Quick Add`); return; }
     if (qaMembers.length === 0) { setError('Select at least one person to split with'); return; }
     const payerId = actor?.id || members?.[0]?.id;
     if (!payerId) return;
@@ -1395,7 +1410,7 @@ function GroupPage({
                 type="number"
                 step="0.01"
                 min="0.01"
-                placeholder="$0.00"
+                placeholder={`${getCurrencySymbol(baseCurrency)}0.00`}
                 value={qaAmt}
                 onFocus={() => setQaExpanded(true)}
                 onChange={e => setQaAmt(e.target.value)}
@@ -1786,16 +1801,17 @@ function GroupPage({
                               const itemsSub = Object.values(items).reduce((s, v) => s + (Number(v) || 0), 0);
                               const sharedSub = shared.reduce((s, si) => s + (Number(si.amount) || 0), 0);
                               const subtotal = itemsSub + sharedSub;
+                              const itemCur = e.currency || baseCurrency;
                               const taxStr = parsed.tax_mode === 'amt'
-                                ? `Tax $${Number(parsed.tax_amount || 0).toFixed(2)}`
+                                ? `Tax ${formatMoney(Number(parsed.tax_amount || 0), itemCur)}`
                                 : `Tax ${Number(parsed.tax_rate || 0)}%`;
                               const tipStr = parsed.tip_mode === 'amt'
-                                ? `Tip $${Number(parsed.tip_amount || 0).toFixed(2)}`
+                                ? `Tip ${formatMoney(Number(parsed.tip_amount || 0), itemCur)}`
                                 : `Tip ${Number(parsed.tip_rate || 0)}%`;
                               return (
                                 <div className="expense-detail-section">
                                   <div className="expense-detail-label">
-                                    Itemized bill · {taxStr} · {tipStr} (Subtotal ${subtotal.toFixed(2)})
+                                    Itemized bill · {taxStr} · {tipStr} (Subtotal {formatMoney(subtotal, itemCur)})
                                   </div>
                                   {Object.entries(items).map(([mid, preTax]) => {
                                     const member = members?.find(m => m.id === mid);
@@ -1805,7 +1821,7 @@ function GroupPage({
                                           <span className="member-dot" style={{ background: member?.color || '#999' }} />
                                           {member?.name || 'Unknown'}
                                         </span>
-                                        <span className="expense-detail-share">pre-tax ${Number(preTax).toFixed(2)}</span>
+                                        <span className="expense-detail-share">pre-tax {formatMoney(Number(preTax), itemCur)}</span>
                                       </div>
                                     );
                                   })}
@@ -1816,7 +1832,7 @@ function GroupPage({
                                         <span className="expense-detail-name" style={{ color: 'var(--text-dim)' }}>
                                           Shared: {si.label || 'Item'}{names ? ` (${names})` : ''}
                                         </span>
-                                        <span className="expense-detail-share">${Number(si.amount || 0).toFixed(2)}</span>
+                                        <span className="expense-detail-share">{formatMoney(Number(si.amount || 0), itemCur)}</span>
                                       </div>
                                     );
                                   })}
@@ -1969,7 +1985,7 @@ function GroupPage({
                     filteredEntries.map(entry => {
                       const d = new Date(entry.created_at + 'Z');
                       const ts = Number.isNaN(d.getTime()) ? entry.created_at : d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-                      const info = describeAuditEntry(entry, members);
+                      const info = describeAuditEntry(entry, members, baseCurrency);
                       const badgeStyle = AUDIT_BADGE_STYLES[info.badgeKind] || AUDIT_BADGE_STYLES.other;
                       return (
                         <div key={entry.id} style={{ padding: '10px 14px', borderBottom: '1px solid var(--border)', fontSize: '0.82rem', display: 'flex', flexDirection: 'column', gap: 4 }}>
@@ -2170,7 +2186,7 @@ function GroupPage({
                 </div>
               ) : (
                 <>
-                  {currencyMode === 'fixed' && allTx.length > 0 && (
+                  {currencyMode === 'fixed' && Boolean(adapter?.getExchangeRate) && allTx.length > 0 && (
                     <div className="card" style={{ padding: '10px 14px' }}>
                       <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: '0.84rem', fontWeight: 500 }}>
                         <input
@@ -2537,7 +2553,7 @@ function GroupPage({
                           {settlementLogs.map(entry => {
                             const d = new Date(entry.created_at + 'Z');
                             const ts = Number.isNaN(d.getTime()) ? entry.created_at : d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-                            const info = describeAuditEntry(entry, members);
+                            const info = describeAuditEntry(entry, members, baseCurrency);
                             const badgeStyle = AUDIT_BADGE_STYLES[info.badgeKind] || AUDIT_BADGE_STYLES.other;
                             return (
                               <div key={entry.id} className="settlement-item" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 4, padding: '8px 0' }}>

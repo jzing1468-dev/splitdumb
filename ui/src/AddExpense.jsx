@@ -56,14 +56,14 @@ function parsePayersForExpense(expense, baseCurrency) {
 function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, currencyMode = 'fixed', expense, isDuplicate = false, adapter, features = {}, actor, onClose, onSaved, AttachmentManager, attachmentProps }) {
   const { t } = useI18n();
   const isEditing = !!expense && !isDuplicate;
-  const allowCurrencySwitch = currencyMode === 'variable' || Boolean(expense?.currency && expense.currency !== baseCurrency);
+  const allowCurrencySwitch = currencyMode === 'variable' || (!isDuplicate && Boolean(expense?.currency && expense.currency !== baseCurrency));
   const [description, setDescription] = useState(expense?.description || '');
-  const [currency, setCurrency] = useState(expense?.currency || baseCurrency);
-  const [exchangeRate, setExchangeRate] = useState(expense?.exchange_rate != null ? String(expense.exchange_rate) : '');
+  const [currency, setCurrency] = useState(() => (allowCurrencySwitch && expense?.currency ? expense.currency : baseCurrency));
+  const [exchangeRate, setExchangeRate] = useState(() => (allowCurrencySwitch && expense?.exchange_rate != null ? String(expense.exchange_rate) : ''));
   const [fetchingRate, setFetchingRate] = useState(false);
   const [rateError, setRateError] = useState('');
   const [amount, setAmount] = useState(() => {
-    if (expense?.currency && expense.currency !== baseCurrency && expense.original_amount != null) {
+    if (allowCurrencySwitch && expense?.currency && expense.currency !== baseCurrency && expense.original_amount != null) {
       return String(expense.original_amount);
     }
     return expense?.amount?.toString() || '';
@@ -429,7 +429,7 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
     setNotes(expense.notes || '');
     setPayers(parsePayersForExpense(expense, baseCurrency));
     setPendingFiles([]);
-  }, [expense?.id, members]);
+  }, [expense?.id, members, baseCurrency]);
 
   const effectiveSplitAmong = useMemo(() => {
     if (!includePayer && payerId) return splitAmong.filter(id => id !== payerId);
@@ -956,11 +956,15 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
             )}
             {allowCurrencySwitch && isForeignCurrency && (
               <div style={{ marginTop: 8, padding: '8px 10px', borderRadius: 8, background: 'var(--bg-elevated, rgba(255,255,255,0.04))', border: '1px solid var(--border)' }}>
-                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                   <label className="form-label" style={{ margin: 0, fontSize: '0.78rem', whiteSpace: 'nowrap' }}>
                     {t('currency.exchangeRate')}
                   </label>
-                  <NumberInput
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    className="form-input"
+                    style={{ flex: '1 1 110px', minWidth: 96, padding: '6px 10px' }}
                     step="0.000001"
                     min="0.000001"
                     placeholder="1.00"
@@ -973,7 +977,7 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
                       className="btn btn-secondary btn-xs"
                       disabled={fetchingRate}
                       onClick={() => fetchRate(currency)}
-                      style={{ whiteSpace: 'nowrap' }}
+                      style={{ width: 'auto', whiteSpace: 'nowrap' }}
                     >
                       {fetchingRate ? t('currency.fetching') : `↻ ${t('currency.fetchRate')}`}
                     </button>
