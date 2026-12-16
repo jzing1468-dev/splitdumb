@@ -230,7 +230,7 @@ function sanitizeGroup(group, { isAdmin = false, canDelete = false, ownerUsernam
     invite_enabled: inviteEnabled,
     roster_locked: Boolean(group.roster_locked),
     retention_mode: group.retention_mode || 'auto_archive',
-    default_lang: group.default_lang || 'en',
+    default_lang: group.default_lang || 'zh',
     base_currency: group.base_currency || DEFAULT_CURRENCY,
     currency_mode: group.currency_mode === 'variable' ? 'variable' : 'fixed',
     last_activity_at: normalizeDbTime(group.last_activity_at || group.created_at),
@@ -667,7 +667,7 @@ app.post('/api/v1/groups', requireAdminCapable, (req, res) => {
   if (!['auto_archive', 'evergreen'].includes(resolvedRetention)) {
     return res.status(400).json({ error: 'retention_mode must be auto_archive or evergreen' });
   }
-  const resolvedLang = defaultLang === undefined ? 'en' : defaultLang;
+  const resolvedLang = defaultLang === undefined ? 'zh' : defaultLang;
   if (!['en', 'zh'].includes(resolvedLang)) {
     return res.status(400).json({ error: 'default_lang must be en or zh' });
   }

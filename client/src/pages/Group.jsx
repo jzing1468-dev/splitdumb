@@ -227,7 +227,7 @@ function Group() {
     invite_enabled: !!group.invite_enabled,
     roster_locked: !!group.roster_locked,
     retention_mode: group.retention_mode || 'auto_archive',
-    default_lang: group.default_lang || 'en',
+    default_lang: group.default_lang || 'zh',
     base_currency: group.base_currency || 'USD',
     currency_mode: group.currency_mode === 'variable' ? 'variable' : 'fixed',
     is_archived: !!group.is_archived,

@@ -18,7 +18,7 @@ export function setStoredLang(lang) {
 }
 
 export function resolveInitialLang(groupDefaultLang) {
-  return getStoredLang() || (groupDefaultLang === 'zh' ? 'zh' : 'en');
+  return getStoredLang() || (groupDefaultLang === 'en' ? 'en' : 'zh');
 }
 
 const MESSAGES = {
@@ -956,10 +956,10 @@ export function translate(lang, key, vars) {
 }
 
 const I18nContext = createContext({
-  lang: 'en',
+  lang: 'zh',
   setLang: () => {},
   applyDefaultLang: () => {},
-  t: (key, vars) => translate('en', key, vars),
+  t: (key, vars) => translate('zh', key, vars),
 });
 
 export function I18nProvider({ initialLang, children }) {
@@ -969,7 +969,7 @@ export function I18nProvider({ initialLang, children }) {
   // so visiting an English group doesn't override a subsequent Chinese-default group.
   const applyDefaultLang = useCallback((defaultLang) => {
     if (getStoredLang()) return;
-    const next = defaultLang === 'zh' ? 'zh' : 'en';
+    const next = defaultLang === 'en' ? 'en' : 'zh';
     setLangState(next);
   }, []);
 
