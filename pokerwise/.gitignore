@@ -1,9 +1,0 @@
-node_modules/
-dist/
-server/pokerwise.db
-server/pokerwise.db-*
-*.map
-.env
-.env.*
-!.env.example
-pokersettle.db
