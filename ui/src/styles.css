@@ -973,6 +973,109 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
   }
 }
 
+/* ── Nights mode & calculation cards ── */
+
+.nights-mode-toggle {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  background: var(--surface3);
+  border-radius: var(--radius-sm);
+  padding: 4px;
+}
+
+.nights-mode-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all var(--transition);
+  white-space: nowrap;
+}
+.nights-mode-btn:hover { color: var(--text); }
+.nights-mode-btn.active {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-sm);
+}
+
+.nights-calc-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.nights-calc-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1.5px solid var(--border);
+  background: var(--surface2);
+  color: var(--text);
+  cursor: pointer;
+  transition: all var(--transition);
+}
+.nights-calc-card:hover {
+  border-color: var(--border-strong);
+  background: var(--surface);
+}
+.nights-calc-card.active {
+  background: var(--surface);
+  border-color: var(--accent, var(--primary));
+  box-shadow: var(--shadow-sm);
+}
+
+.nights-calc-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.nights-calc-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-xs);
+  background: var(--surface3);
+  color: var(--text-dim);
+  flex-shrink: 0;
+  transition: all var(--transition);
+}
+.nights-calc-card.active .nights-calc-icon {
+  background: color-mix(in srgb, var(--accent, var(--primary)) 18%, transparent);
+  color: var(--accent, var(--primary));
+}
+
+.nights-calc-desc {
+  font-size: 0.72rem;
+  line-height: 1.4;
+  color: var(--text-dim);
+}
+
+@media (max-width: 420px) {
+  .nights-calc-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* ── Share section (exact/percentage inputs) ── */
 
 .share-section {
@@ -1196,6 +1299,9 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
 }
 
 .breakdown-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   font-size: 0.68rem;
   font-weight: 600;
   margin-bottom: 8px;

@@ -150,3 +150,75 @@ test('subgroup CRUD, actor validation, and head-of-household billing on equal & 
   });
   assert.equal(delMask.status, 200);
 });
+
+test('itemized dollar-amount UI payload contract on POST and PATCH', async () => {
+  const uiPayload = {
+    description: 'Receipt Lunch',
+    amount: 64.75,
+    payer_id: friendId,
+    split_type: 'itemized',
+    split_among: [dadId, friendId],
+    date: '2026-12-17',
+    currency: 'USD',
+    original_amount: null,
+    exchange_rate: null,
+    itemized: {
+      items: { [dadId]: 20, [friendId]: 30 },
+      shared_items: [],
+      tax_mode: 'amt',
+      tax_rate: 0,
+      tax_amount: 4.75,
+      tip_mode: 'amt',
+      tip_rate: 0,
+      tip_amount: 10,
+    },
+  };
+
+  const postRes = await req('POST', `/api/v1/groups/${groupCode}/expenses`, {
+    headers: { 'x-member-id': friendId },
+    body: uiPayload,
+  });
+  assert.equal(postRes.status, 201);
+  const postSplits = Object.fromEntries(postRes.json.splits.map(s => [s.member_id, s.share]));
+  assert.deepEqual(postSplits, { [dadId]: 25.9, [friendId]: 38.85 });
+  const persisted = JSON.parse(postRes.json.itemized_data);
+  assert.deepEqual(persisted, uiPayload.itemized);
+
+  // PATCH switching to blank tax/tip (tax_amount: 0, tip_amount: 0) with bill amount 65
+  const patchRes = await req('PATCH', `/api/v1/groups/${groupCode}/expenses/${postRes.json.id}`, {
+    headers: { 'x-member-id': friendId },
+    body: {
+      ...uiPayload,
+      amount: 65,
+      itemized: {
+        ...uiPayload.itemized,
+        tax_amount: 0,
+        tip_amount: 0,
+      },
+    },
+  });
+  assert.equal(patchRes.status, 200);
+  const patchSplits = Object.fromEntries(patchRes.json.splits.map(s => [s.member_id, s.share]));
+  assert.deepEqual(patchSplits, { [dadId]: 26, [friendId]: 39 });
+
+  // Invalid tax_amount / tip_amount rejected with 400
+  const badTax = await req('POST', `/api/v1/groups/${groupCode}/expenses`, {
+    headers: { 'x-member-id': friendId },
+    body: {
+      ...uiPayload,
+      description: 'Bad Tax',
+      itemized: { ...uiPayload.itemized, tax_amount: -2 },
+    },
+  });
+  assert.equal(badTax.status, 400);
+
+  const badTip = await req('POST', `/api/v1/groups/${groupCode}/expenses`, {
+    headers: { 'x-member-id': friendId },
+    body: {
+      ...uiPayload,
+      description: 'Bad Tip',
+      itemized: { ...uiPayload.itemized, tip_amount: 'abc' },
+    },
+  });
+  assert.equal(badTip.status, 400);
+});

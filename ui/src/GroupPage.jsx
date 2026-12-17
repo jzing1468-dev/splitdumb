@@ -258,6 +258,7 @@ function GroupPage({
   const [qaShowPicker, setQaShowPicker] = useState(false);
   const [qaExpanded, setQaExpanded] = useState(false);
   const [qaSaving, setQaSaving] = useState(false);
+  const [qaError, setQaError] = useState('');
   const [showMoreMenu, setShowMoreMenu] = useState(false);
   const moreMenuRef = useRef(null);
   const moreMenuPanelRef = useRef(null);
@@ -1011,9 +1012,15 @@ function GroupPage({
     ev.preventDefault();
     const desc = qaDesc.trim();
     const amt = parseFloat(qaAmt);
-    if (!desc) { setError('Enter a description for Quick Add'); return; }
-    if (!amt || amt <= 0) { setError(`Enter an amount > ${getCurrencySymbol(baseCurrency)}0 for Quick Add`); return; }
-    if (qaMembers.length === 0) { setError('Select at least one person to split with'); return; }
+    const missing = [];
+    if (!desc) missing.push(t('exp.errDescRequired'));
+    if (!amt || amt <= 0) missing.push(t('exp.errAmountRequired', { symbol: getCurrencySymbol(baseCurrency) }));
+    if (qaMembers.length === 0) missing.push(t('exp.errSplitAmongRequired'));
+    if (missing.length > 0) {
+      setQaError(missing.join(' · '));
+      setQaExpanded(true);
+      return;
+    }
     const payerId = actor?.id || members?.[0]?.id;
     if (!payerId) return;
 
@@ -1023,6 +1030,7 @@ function GroupPage({
       .map(sg => sg.id);
 
     setQaSaving(true);
+    setQaError('');
     setError('');
     try {
       const payload = {
@@ -1037,11 +1045,12 @@ function GroupPage({
       await adapter.addExpense(payload);
       setQaDesc('');
       setQaAmt('');
+      setQaError('');
       setQaShowPicker(false);
       setQaExpanded(false);
       if (onRefresh) onRefresh();
     } catch (err) {
-      setError(err.message);
+      setQaError(err.message);
     } finally {
       setQaSaving(false);
     }
@@ -1395,14 +1404,14 @@ function GroupPage({
       {tab === 'expenses' && (
         <div className="tab-panel" key="expenses-panel">
           {/* Compact Accent-Coded Quick Add */}
-          <form className="shell-quick-add" onSubmit={handleQuickAdd}>
+          <form className="shell-quick-add" onSubmit={handleQuickAdd} noValidate>
             <div className="shell-quick-add-row">
               <input
                 className="shell-qa-input"
                 placeholder={t('gp.quickAddPlaceholder')}
                 value={qaDesc}
                 onFocus={() => setQaExpanded(true)}
-                onChange={e => setQaDesc(e.target.value)}
+                onChange={e => { setQaDesc(e.target.value); if (qaError) setQaError(''); }}
                 maxLength={100}
               />
               <input
@@ -1413,17 +1422,22 @@ function GroupPage({
                 placeholder={`${getCurrencySymbol(baseCurrency)}0.00`}
                 value={qaAmt}
                 onFocus={() => setQaExpanded(true)}
-                onChange={e => setQaAmt(e.target.value)}
+                onChange={e => { setQaAmt(e.target.value); if (qaError) setQaError(''); }}
               />
               <button
                 type="submit"
                 className="btn btn-primary btn-xs"
                 style={{ width: 'auto', padding: '7px 14px', borderRadius: 10 }}
-                disabled={qaSaving || !qaDesc.trim() || !(parseFloat(qaAmt) > 0)}
+                disabled={qaSaving}
               >
                 {qaSaving ? t('gp.adding') : t('gp.addBtn')}
               </button>
             </div>
+            {qaError && (
+              <div className="error" role="alert" style={{ margin: '8px 0 0', padding: '7px 10px', fontSize: '0.78rem' }}>
+                {qaError}
+              </div>
+            )}
             {(qaExpanded || qaDesc || qaAmt || qaShowPicker) && (
               <div className="shell-qa-confirm">
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
@@ -1440,7 +1454,7 @@ function GroupPage({
                   </button>
                   {qaPerPerson > 0 && (
                     <span style={{ color: 'var(--text-dim)', fontVariantNumeric: 'tabular-nums' }}>
-                      ({fmtMoney(qaPerPerson)}/ea{qaActiveHeads.length > 0 ? ` · ${qaActiveHeads.map(sg => sg.label).join(', ')} rolled up` : ''})
+                      ({t('gp.perEach', { amount: fmtMoney(qaPerPerson) })}{qaActiveHeads.length > 0 ? ` · ${t('gp.rolledUp', { names: qaActiveHeads.map(sg => sg.label).join(', ') })}` : ''})
                     </span>
                   )}
                 </div>
@@ -1449,7 +1463,7 @@ function GroupPage({
                     type="button"
                     className="btn btn-ghost btn-xs"
                     style={{ padding: '2px 8px', fontSize: '0.7rem', borderRadius: '999px', background: 'var(--surface2)' }}
-                    onClick={() => { setQaMembers((members || []).map(m => m.id)); setQaShowPicker(true); }}
+                    onClick={() => { setQaMembers((members || []).map(m => m.id)); setQaShowPicker(true); if (qaError) setQaError(''); }}
                   >
                     {t('gp.all')}
                   </button>
@@ -1463,6 +1477,7 @@ function GroupPage({
                         const valid = (sg.member_ids || []).filter(id => members?.some(m => m.id === id));
                         if (valid.length > 0) setQaMembers(valid);
                         setQaShowPicker(true);
+                        if (qaError) setQaError('');
                       }}
                     >
                       {sg.label}
@@ -1492,7 +1507,10 @@ function GroupPage({
                         background: sel ? m.color + '20' : 'var(--surface2)',
                         borderColor: sel ? m.color : 'var(--border)',
                       }}
-                      onClick={() => setQaMembers(prev => prev.includes(m.id) ? prev.filter(id => id !== m.id) : [...prev, m.id])}
+                      onClick={() => {
+                        setQaMembers(prev => prev.includes(m.id) ? prev.filter(id => id !== m.id) : [...prev, m.id]);
+                        if (qaError) setQaError('');
+                      }}
                     >
                       <span className="member-dot" style={{ background: m.color }} />
                       {m.name}
@@ -1608,7 +1626,10 @@ function GroupPage({
                 <>
                   {filteredExpenses.map((e, idx) => {
                     const isExpanded = expandedExpenseId === e.id;
-                    const splitTypeLabel = { equal: 'Equal', itemized: 'Itemized', shares: 'Shares', nights: 'Per Day', exact: 'Exact', percentage: '%' }[getExpenseSplitType(e)] || getExpenseSplitType(e);
+                    const rawSplitType = getExpenseSplitType(e);
+                    const splitKey = `split.${rawSplitType}`;
+                    const splitTranslated = t(splitKey);
+                    const splitTypeLabel = splitTranslated === splitKey ? rawSplitType : splitTranslated;
                     const catObj = e.category ? CATEGORY_MAP[e.category] : null;
                     const catColor = catObj?.color || '#64748b';
                     const catInitial = (catObj?.label || e.description || '?').replace(/^[^\w]+/, '').slice(0, 1).toUpperCase() || '$';
@@ -1616,9 +1637,9 @@ function GroupPage({
                     const shortDate = (() => {
                       if (!e.date) return '';
                       const today = new Date().toISOString().split('T')[0];
-                      if (e.date === today) return 'Today';
+                      if (e.date === today) return t('gp.today');
                       const d = new Date(e.date + 'T12:00:00');
-                      return Number.isNaN(d.getTime()) ? e.date : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+                      return Number.isNaN(d.getTime()) ? e.date : d.toLocaleDateString(lang === 'zh' ? 'zh-CN' : 'en-US', { month: 'short', day: 'numeric' });
                     })();
                     let payersData = null;
                     if (getExpensePayerIsMulti(e) && e.payers_data) {
@@ -1644,7 +1665,7 @@ function GroupPage({
                             </div>
                             <div style={{ fontSize: '0.76rem', color: 'var(--text-dim)', marginTop: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                               {getExpensePayerIsMulti(e) ? e.payer_name : getExpensePayerName(e)} · {splitTypeLabel} · {shortDate}
-                              {e.attachment_count > 0 ? ' · Receipt' : ''}
+                              {e.attachment_count > 0 ? ` · ${t('gp.receiptBadge')}` : ''}
                             </div>
                           </div>
                         </div>
@@ -1660,7 +1681,7 @@ function GroupPage({
                           )}
                           {actorSplit && (
                             <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
-                              You {fmtMoney(actorSplit.share || 0)}
+                              {t('gp.youShare', { amount: fmtMoney(actorSplit.share || 0) })}
                             </div>
                           )}
                         </div>
@@ -1680,13 +1701,17 @@ function GroupPage({
                                 padding: '1px 8px',
                                 borderRadius: 'var(--radius-full)',
                               }}>
-                                {CATEGORY_MAP[e.category]?.label || e.category}
+                                {(() => {
+                                  const ck = `cat.${e.category}`;
+                                  const ct = t(ck);
+                                  return ct === ck ? (CATEGORY_MAP[e.category]?.label || e.category) : ct;
+                                })()}
                               </span>
                             </div>
                           )}
                           {e.splits && e.splits.length > 0 && (
                             <div className="expense-detail-section">
-                              <div className="expense-detail-label">Split breakdown</div>
+                              <div className="expense-detail-label">{t('gp.splitBreakdown')}</div>
                               {e.splits.map((s, si) => {
                                 const member = members?.find(m => m.id === (s.member_id || s.memberId));
                                 const memberColor = member?.color || '#999';
@@ -1710,7 +1735,7 @@ function GroupPage({
                               if (entries.length === 0) return null;
                               return (
                                 <div className="expense-detail-section">
-                                  <div className="expense-detail-label">Share weights</div>
+                                  <div className="expense-detail-label">{t('gp.weights')}</div>
                                   {entries.map(([mid, w]) => {
                                     const member = members?.find(m => m.id === mid);
                                     return (
@@ -1729,7 +1754,7 @@ function GroupPage({
                           })()}
                           {payersData && Array.isArray(payersData) && payersData.length > 1 && (
                             <div className="expense-detail-section">
-                              <div className="expense-detail-label">Payer breakdown</div>
+                              <div className="expense-detail-label">{t('gp.multiPayer')}</div>
                               {payersData.map((p, pi) => {
                                 const member = members?.find(m => m.id === (p.member_id || p.memberId || p.id));
                                 const memberColor = member?.color || '#999';
@@ -1748,19 +1773,23 @@ function GroupPage({
                           )}
                           {getExpenseSplitType(e) === 'nights' && e.nights_data && (
                             <div className="expense-detail-section">
-                              <div className="expense-detail-label">Nights detail</div>
+                              <div className="expense-detail-label">{t('gp.nightsTitle')}</div>
                               <div style={{ fontSize: '0.72rem', color: 'var(--text-dim)', lineHeight: 1.5 }}>
                                 {(() => {
                                   try {
                                     const nd = typeof e.nights_data === 'string' ? JSON.parse(e.nights_data) : e.nights_data;
+                                    const fmtNightLbl = (lbl) => (typeof lbl === 'string' && lbl.startsWith('Night ') ? t('exp.nightN', { n: lbl.slice(6) }) : lbl);
                                     if (Array.isArray(nd)) {
                                       // Legacy {date, count} rows
-                                      return nd.map((n, ni) => (
-                                        <div key={ni} className="expense-detail-row">
-                                          <span className="expense-detail-name">{n.date || n.night}</span>
-                                          <span className="expense-detail-share">{n.count || 1} {(n.count || 1) > 1 ? 'nights' : 'night'}</span>
-                                        </div>
-                                      ));
+                                      return nd.map((n, ni) => {
+                                        const c = n.count || 1;
+                                        return (
+                                          <div key={ni} className="expense-detail-row">
+                                            <span className="expense-detail-name">{n.date || n.night}</span>
+                                            <span className="expense-detail-share">{t(c === 1 ? 'gp.nightsCountLabel' : 'gp.nightsCountPlural', { count: c })}</span>
+                                          </div>
+                                        );
+                                      });
                                     }
                                     // Stored shape: { [memberId]: [night labels], _num_nights, _mode, _calc }
                                     const numNights = nd._num_nights || 0;
@@ -1768,8 +1797,8 @@ function GroupPage({
                                     return (
                                       <div>
                                         <div style={{ marginBottom: 6 }}>
-                                          {numNights > 0 && `${numNights} ${numNights > 1 ? 'nights' : 'night'} · `}
-                                          {calc === 'daily' ? 'split per day' : 'split by person-nights'}
+                                          {numNights > 0 && `${t(numNights === 1 ? 'gp.nightsCountLabel' : 'gp.nightsCountPlural', { count: numNights })} · `}
+                                          {calc === 'daily' ? t('gp.nightsCalcDaily') : t('gp.nightsCalcProportional')}
                                         </div>
                                         {Object.entries(nd).filter(([k]) => !k.startsWith('_')).map(([mid, labels]) => {
                                           const member = members?.find(m => m.id === mid);
@@ -1778,10 +1807,10 @@ function GroupPage({
                                             <div key={mid} className="expense-detail-row">
                                               <span className="expense-detail-name">
                                                 <span className="member-dot" style={{ background: member?.color || '#999' }} />
-                                                {member?.name || 'Unknown'}
+                                                {member?.name || '?'}
                                               </span>
                                               <span className="expense-detail-share">
-                                                {list.length > 0 ? `${list.length} ${list.length > 1 ? 'nights' : 'night'} (${list.join(', ')})` : '—'}
+                                                {list.length > 0 ? `${t(list.length === 1 ? 'gp.nightsCountLabel' : 'gp.nightsCountPlural', { count: list.length })} (${list.map(fmtNightLbl).join(', ')})` : '—'}
                                               </span>
                                             </div>
                                           );
@@ -1802,16 +1831,27 @@ function GroupPage({
                               const sharedSub = shared.reduce((s, si) => s + (Number(si.amount) || 0), 0);
                               const subtotal = itemsSub + sharedSub;
                               const itemCur = e.currency || baseCurrency;
-                              const taxStr = parsed.tax_mode === 'amt'
-                                ? `Tax ${formatMoney(Number(parsed.tax_amount || 0), itemCur)}`
-                                : `Tax ${Number(parsed.tax_rate || 0)}%`;
-                              const tipStr = parsed.tip_mode === 'amt'
-                                ? `Tip ${formatMoney(Number(parsed.tip_amount || 0), itemCur)}`
-                                : `Tip ${Number(parsed.tip_rate || 0)}%`;
+                              const taxIsAmt = parsed.tax_mode === 'amt' ||
+                                (parsed.tax_mode === undefined && parsed.tax_amount !== undefined && parsed.tax_rate === undefined);
+                              const tipIsAmt = parsed.tip_mode === 'amt' ||
+                                (parsed.tip_mode === undefined && parsed.tip_amount !== undefined && parsed.tip_rate === undefined);
+                              const taxAmtVal = Number(parsed.tax_amount || 0);
+                              const tipAmtVal = Number(parsed.tip_amount || 0);
+                              const billTotal = Number(e.original_amount ?? e.amount) || 0;
+                              const implied = Math.round((billTotal - subtotal) * 100) / 100;
+                              const showImplied = taxIsAmt && tipIsAmt && taxAmtVal === 0 && tipAmtVal === 0 && implied >= 0.01;
+                              const taxStr = taxIsAmt
+                                ? t('gp.taxAmt', { amount: formatMoney(taxAmtVal, itemCur) })
+                                : t('gp.taxRate', { rate: Number(parsed.tax_rate || 0) });
+                              const tipStr = tipIsAmt
+                                ? t('gp.tipAmt', { amount: formatMoney(tipAmtVal, itemCur) })
+                                : t('gp.tipRate', { rate: Number(parsed.tip_rate || 0) });
                               return (
                                 <div className="expense-detail-section">
                                   <div className="expense-detail-label">
-                                    Itemized bill · {taxStr} · {tipStr} (Subtotal {formatMoney(subtotal, itemCur)})
+                                    {showImplied
+                                      ? <>{t('gp.itemizedTitle')} · {t('gp.taxTipFromBill', { amount: formatMoney(implied, itemCur) })} {t('gp.subtotalParen', { amount: formatMoney(subtotal, itemCur) })}</>
+                                      : <>{t('gp.itemizedTitle')} · {taxStr} · {tipStr} {t('gp.subtotalParen', { amount: formatMoney(subtotal, itemCur) })}</>}
                                   </div>
                                   {Object.entries(items).map(([mid, preTax]) => {
                                     const member = members?.find(m => m.id === mid);
@@ -1819,9 +1859,9 @@ function GroupPage({
                                       <div key={mid} className="expense-detail-row">
                                         <span className="expense-detail-name">
                                           <span className="member-dot" style={{ background: member?.color || '#999' }} />
-                                          {member?.name || 'Unknown'}
+                                          {member?.name || '?'}
                                         </span>
-                                        <span className="expense-detail-share">pre-tax {formatMoney(Number(preTax), itemCur)}</span>
+                                        <span className="expense-detail-share">{t('gp.preTax', { amount: formatMoney(Number(preTax), itemCur) })}</span>
                                       </div>
                                     );
                                   })}
@@ -1830,7 +1870,7 @@ function GroupPage({
                                     return (
                                       <div key={`shared-${idx}`} className="expense-detail-row">
                                         <span className="expense-detail-name" style={{ color: 'var(--text-dim)' }}>
-                                          Shared: {si.label || 'Item'}{names ? ` (${names})` : ''}
+                                          {t('gp.sharedPrefix', { label: si.label || t('gp.sharedItemDefault') })}{names ? ` (${names})` : ''}
                                         </span>
                                         <span className="expense-detail-share">{formatMoney(Number(si.amount || 0), itemCur)}</span>
                                       </div>

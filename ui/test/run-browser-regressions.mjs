@@ -94,7 +94,7 @@ try {
   });
   await cdp('Page.enable');
   const all = [];
-  for (const [page, resultKey] of [['info-regressions', '__infoRegressionResults'], ['notes-regressions', 'notesRegressionResults'], ['group-refresh-regressions', 'groupRefreshRegressionResults']]) {
+  for (const [page, resultKey] of [['info-regressions', '__infoRegressionResults'], ['notes-regressions', 'notesRegressionResults'], ['group-refresh-regressions', 'groupRefreshRegressionResults'], ['itemized-regressions', 'itemizedRegressionResults']]) {
     const loaded = new Promise(resolve => events.set('Page.loadEventFired', resolve));
     await cdp('Page.navigate', { url: `${origin}/ui/test/${page}.html` });
     await Promise.race([loaded, delay(15000).then(() => { throw new Error(`Page failed to load: ${page}`); })]);

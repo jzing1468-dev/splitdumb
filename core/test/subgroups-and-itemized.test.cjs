@@ -82,3 +82,53 @@ test('itemized split supports + expressions, shared pre-tax items, and exact $ t
   assert.equal(error, null);
   assert.deepEqual(shares, { a: 39, b: 39 });
 });
+
+test('itemized split supports + expressions and inferred amount mode in both CJS and ESM', async () => {
+  const esm = await import(pathToFileURL(path.resolve(__dirname, '../src/index.js')).href);
+  for (const fn of [coreCjs.calculateSplits, esm.calculateSplits]) {
+    // + expressions in tax_amount and tip_amount with explicit 'amt'
+    const res1 = fn('itemized', 66.75, ['a', 'b'], {
+      itemizedInput: {
+        items: { a: 20, b: 30 },
+        tax_mode: 'amt',
+        tax_amount: '3.50 + 1.25',
+        tip_mode: 'amt',
+        tip_amount: '10 + 2',
+      },
+    });
+    assert.equal(res1.error, null);
+    assert.deepEqual(res1.shares, { a: 26.7, b: 40.05 });
+
+    // Omitting tax_mode / tip_mode infers 'amt' when tax_amount / tip_amount provided without rates
+    const res2 = fn('itemized', 64.75, ['a', 'b'], {
+      itemizedInput: {
+        items: { a: 20, b: 30 },
+        tax_amount: 4.75,
+        tip_amount: 10,
+      },
+    });
+    assert.equal(res2.error, null);
+    assert.deepEqual(res2.shares, { a: 25.9, b: 38.85 });
+
+    // Negative or non-numeric amounts rejected cleanly
+    assert.match(fn('itemized', 50, ['a'], {
+      itemizedInput: { items: { a: 20 }, tax_mode: 'amt', tax_amount: -1, tip_mode: 'amt', tip_amount: 5 },
+    }).error, /Tax amount must be non-negative/);
+    assert.match(fn('itemized', 50, ['a'], {
+      itemizedInput: { items: { a: 20 }, tax_amount: 'abc', tip_amount: 5 },
+    }).error, /Tax amount must be non-negative/);
+    assert.match(fn('itemized', 50, ['a'], {
+      itemizedInput: { items: { a: 20 }, tax_mode: 'amt', tax_amount: 2, tip_mode: 'amt', tip_amount: -1 },
+    }).error, /Tip amount must be non-negative/);
+    assert.match(fn('itemized', 50, ['a'], {
+      itemizedInput: { items: { a: 20 }, tax_amount: 2, tip_amount: 'xyz' },
+    }).error, /Tip amount must be non-negative/);
+
+    // Legacy pct inputs continue to work identically
+    const resLegacy = fn('itemized', 65, ['a', 'b'], {
+      itemizedInput: { items: { a: 20, b: 30 }, tax_rate: 10, tip_rate: 20 },
+    });
+    assert.equal(resLegacy.error, null);
+    assert.deepEqual(resLegacy.shares, { a: 26, b: 39 });
+  }
+});

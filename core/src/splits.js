@@ -207,23 +207,27 @@ export function calculateSplits(type, amount, splitMemberIds, opts = {}) {
     if (typeof items !== 'object') {
       return { shares: {}, error: 'Per-person pre-tax prices are required for itemized split' };
     }
-    const taxMode = itemizedInput.tax_mode === 'amt' ? 'amt' : 'pct';
-    const tipMode = itemizedInput.tip_mode === 'amt' ? 'amt' : 'pct';
+    const taxMode = itemizedInput.tax_mode === 'amt' ||
+      (itemizedInput.tax_mode === undefined && itemizedInput.tax_amount !== undefined && itemizedInput.tax_rate === undefined)
+      ? 'amt' : 'pct';
+    const tipMode = itemizedInput.tip_mode === 'amt' ||
+      (itemizedInput.tip_mode === undefined && itemizedInput.tip_amount !== undefined && itemizedInput.tip_rate === undefined)
+      ? 'amt' : 'pct';
     const taxRate = Number(itemizedInput.tax_rate ?? 0);
     const tipRate = Number(itemizedInput.tip_rate ?? 0);
-    const taxAmount = Number(itemizedInput.tax_amount ?? 0);
-    const tipAmount = Number(itemizedInput.tip_amount ?? 0);
+    const taxAmount = parseAmountExpression(itemizedInput.tax_amount);
+    const tipAmount = parseAmountExpression(itemizedInput.tip_amount);
 
     if (taxMode === 'pct' && (!Number.isFinite(taxRate) || taxRate < 0 || taxRate > 100)) {
       return { shares: {}, error: 'Tax rate must be between 0% and 100%' };
     }
-    if (taxMode === 'amt' && (!Number.isFinite(taxAmount) || taxAmount < 0)) {
+    if (taxMode === 'amt' && (Number.isNaN(taxAmount) || taxAmount < 0)) {
       return { shares: {}, error: 'Tax amount must be non-negative' };
     }
     if (tipMode === 'pct' && (!Number.isFinite(tipRate) || tipRate < 0 || tipRate > 200)) {
       return { shares: {}, error: 'Tip percentage must be between 0% and 200%' };
     }
-    if (tipMode === 'amt' && (!Number.isFinite(tipAmount) || tipAmount < 0)) {
+    if (tipMode === 'amt' && (Number.isNaN(tipAmount) || tipAmount < 0)) {
       return { shares: {}, error: 'Tip amount must be non-negative' };
     }
 
