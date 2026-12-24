@@ -6,6 +6,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { DatabaseSync } = require('node:sqlite');
 
 const srcDb = process.argv[2];
 if (!srcDb) {
@@ -23,15 +24,15 @@ fs.copyFileSync(srcDb, tmpDb);
 
 const TABLES = [
   'groups', 'group_admins', 'members', 'expenses', 'splits', 'settlements',
-  'notes', 'attachments', 'stay', 'travel_plans', 'lists', 'list_items', 'audit_log',
+  'notes', 'attachments', 'settlement_attachments', 'subgroups',
+  'stay', 'travel_plans', 'lists', 'list_items', 'audit_log',
 ];
 
-async function countTables(db) {
+function countTables(getCount) {
   const counts = {};
   for (const table of TABLES) {
     try {
-      const res = db.exec(`SELECT COUNT(*) FROM ${table}`);
-      counts[table] = res[0]?.values?.[0]?.[0] ?? 0;
+      counts[table] = getCount(`SELECT COUNT(*) AS c FROM ${table}`)?.c ?? 0;
     } catch {
       counts[table] = null; // table did not exist yet
     }
@@ -40,21 +41,20 @@ async function countTables(db) {
 }
 
 (async () => {
+  let dbMod = null;
   try {
-    // 1. Read row counts BEFORE migration using sql.js directly on the temp copy
-    const initSqlJs = require(path.resolve(__dirname, '../server/node_modules/sql.js'));
-    const SQL = await initSqlJs();
-    const rawBefore = new SQL.Database(fs.readFileSync(tmpDb));
-    const before = await countTables(rawBefore);
+    // 1. Read row counts BEFORE migration using node:sqlite read-only handle
+    const rawBefore = new DatabaseSync(tmpDb, { readOnly: true });
+    const before = countTables((sql) => rawBefore.prepare(sql).get());
     rawBefore.close();
 
     // 2. Run actual server/db.js init() against the temp copy
     process.env.DB_PATH = tmpDb;
-    const dbMod = require(path.resolve(__dirname, '../server/db.js'));
-    const migrated = await dbMod.init();
-    const after = await countTables(migrated);
+    dbMod = require(path.resolve(__dirname, '../server/db.js'));
+    await dbMod.init();
+    const after = countTables((sql) => dbMod.getOnce(sql));
 
-    // 3. Compare counts and verify backfill invariants
+    // 3. Compare counts and verify backfill invariants + WAL/integrity
     let failed = false;
     console.log('Table row counts (before -> after):');
     for (const table of TABLES) {
@@ -62,29 +62,35 @@ async function countTables(db) {
       const a = after[table];
       const ok = b === null ? a >= 0 : a === b;
       if (!ok) failed = true;
-      console.log(`  ${ok ? 'OK  ' : 'FAIL'} ${table.padEnd(14)} ${String(b ?? '(new)').padStart(6)} -> ${String(a).padStart(6)}`);
+      console.log(`  ${ok ? 'OK  ' : 'FAIL'} ${table.padEnd(22)} ${String(b ?? '(new)').padStart(6)} -> ${String(a).padStart(6)}`);
     }
 
-    const missingBackfill = migrated.exec(
-      'SELECT COUNT(*) FROM groups WHERE invite_token IS NULL OR last_activity_at IS NULL OR retention_mode IS NULL OR default_lang IS NULL'
-    )[0]?.values?.[0]?.[0] ?? 0;
-    const unownedGroups = migrated.exec(
-      'SELECT COUNT(*) FROM groups g WHERE NOT EXISTS (SELECT 1 FROM group_admins ga WHERE ga.group_id = g.id)'
-    )[0]?.values?.[0]?.[0] ?? 0;
-    const archivedCount = migrated.exec(
-      'SELECT COUNT(*) FROM groups WHERE archived_at IS NOT NULL'
-    )[0]?.values?.[0]?.[0] ?? 0;
+    const missingBackfill = dbMod.getOnce(
+      'SELECT COUNT(*) AS c FROM groups WHERE invite_token IS NULL OR last_activity_at IS NULL OR retention_mode IS NULL OR default_lang IS NULL OR base_currency IS NULL OR currency_mode IS NULL'
+    )?.c ?? 0;
+    const unownedGroups = dbMod.getOnce(
+      'SELECT COUNT(*) AS c FROM groups g WHERE NOT EXISTS (SELECT 1 FROM group_admins ga WHERE ga.group_id = g.id)'
+    )?.c ?? 0;
+    const archivedCount = dbMod.getOnce(
+      'SELECT COUNT(*) AS c FROM groups WHERE archived_at IS NOT NULL'
+    )?.c ?? 0;
+    const journalMode = dbMod.getOnce('PRAGMA journal_mode')?.journal_mode;
+    const integrity = dbMod.getOnce('PRAGMA integrity_check')?.integrity_check;
 
     console.log(`Backfill check: missing_fields=${missingBackfill}, unowned_groups=${unownedGroups}, archived_groups=${archivedCount}`);
-    if (missingBackfill > 0 || unownedGroups > 0) {
-      console.error('FAIL: Some groups are missing required backfilled fields or owners.');
+    console.log(`Engine check: journal_mode=${journalMode}, integrity_check=${integrity}`);
+    if (missingBackfill > 0 || unownedGroups > 0 || journalMode !== 'wal' || integrity !== 'ok') {
+      console.error('FAIL: Migration invariants or SQLite WAL/integrity checks failed.');
       failed = true;
     }
 
+    dbMod.close();
+    dbMod = null;
     fs.rmSync(tmpDir, { recursive: true, force: true });
     if (failed) process.exit(1);
     console.log('Dry-run migration PASSED with zero data loss.');
   } catch (err) {
+    try { dbMod?.close(); } catch { /* ignore */ }
     fs.rmSync(tmpDir, { recursive: true, force: true });
     console.error('Dry-run migration FAILED:', err);
     process.exit(1);

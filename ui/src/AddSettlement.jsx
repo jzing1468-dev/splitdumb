@@ -129,11 +129,11 @@ function AddSettlement({ members, debts, balances = null, baseCurrency = DEFAULT
   const handleSubmit = async (e) => {
     e.preventDefault();
     const amt = parseFloat(amount);
-    if (!fromId || !toId) { setError('Select both parties'); return; }
-    if (!amt || amt <= 0) { setError(`Amount must be > ${getCurrencySymbol(baseCurrency)}0`); return; }
+    if (!fromId || !toId) { setError(t('settle.errBothParties')); return; }
+    if (!amt || amt <= 0) { setError(t('settle.errAmountPositive', { symbol: getCurrencySymbol(baseCurrency) })); return; }
     // Only cap when the suggestion actually has this pair — real-world payments
     // outside the suggested pairs are allowed and net out once confirmed
-    if (outstanding > 0 && amt > outstanding + 0.01) { setError(`Can't exceed ${formatMoney(outstanding, baseCurrency)} — that's what's owed for this pair`); return; }
+    if (outstanding > 0 && amt > outstanding + 0.01) { setError(t('settle.errExceedsOwed', { amount: formatMoney(outstanding, baseCurrency) })); return; }
     const isConverting = convertEnabled && targetCurrency !== baseCurrency;
     if (isConverting && !hasValidRate) { setError(t('currency.rateRequired')); return; }
     setSaving(true);

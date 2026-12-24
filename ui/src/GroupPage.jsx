@@ -6,7 +6,8 @@ import AddSettlement from './AddSettlement';
 import IdentityPicker from './IdentityPicker';
 import ProfileEdit from './ProfileEdit';
 import ConfirmDialog from './ConfirmDialog';
-import GroupInfoSheet from './GroupInfoSheet';
+import GroupInfoSheet, { isStayFilled } from './GroupInfoSheet';
+import { stripNoteMarkdown } from './noteSearch';
 import MoneyFlowAudit from './MoneyFlowAudit';
 import { copyText } from './clipboard';
 import { useI18n } from './i18n';
@@ -42,7 +43,7 @@ const AUDIT_BADGE_STYLES = {
   other:       { bg: 'var(--surface2)', color: 'var(--text-dim)' },
 };
 
-function describeAuditEntry(entry, members, baseCurrency = DEFAULT_CURRENCY) {
+function describeAuditEntry(entry, members, baseCurrency = DEFAULT_CURRENCY, t = (k) => k) {
   const rawChanges = entry?.changes;
   let ch = {};
   if (rawChanges && typeof rawChanges === 'object') {
@@ -78,81 +79,81 @@ function describeAuditEntry(entry, members, baseCurrency = DEFAULT_CURRENCY) {
     const amt = fmtMoney(ch.amount);
     primaryDetail = `${from} → ${to}${amt ? ` · ${amt}` : ''}`;
     if (action === 'create') {
-      badgeText = 'Marked paid';
+      badgeText = t('gp.auditMarkedPaid');
       badgeKind = 'create';
-      summary = 'marked settlement paid';
+      summary = t('gp.auditSumMarkedPaid');
     } else if (action === 'confirmed') {
-      badgeText = 'Confirmed';
+      badgeText = t('gp.auditConfirmed');
       badgeKind = 'confirmed';
-      summary = 'confirmed settlement';
+      summary = t('gp.auditSumConfirmed');
     } else if (action === 'disputed') {
-      badgeText = 'Disputed';
+      badgeText = t('gp.auditDisputed');
       badgeKind = 'disputed';
-      summary = 'disputed settlement';
+      summary = t('gp.auditSumDisputed');
     } else if (action === 'unconfirmed') {
-      badgeText = 'Undid confirm';
+      badgeText = t('gp.auditUndidConfirm');
       badgeKind = 'unconfirmed';
-      summary = 'reverted confirmation';
+      summary = t('gp.auditSumReverted');
     } else if (action === 'pending') {
-      badgeText = 'Pending';
+      badgeText = t('gp.auditPending');
       badgeKind = 'unconfirmed';
-      summary = 'marked settlement pending';
+      summary = t('gp.auditSumPending');
     } else if (action === 'delete') {
-      badgeText = 'Cancelled';
+      badgeText = t('gp.auditCancelled');
       badgeKind = 'delete';
-      summary = 'cancelled settlement';
+      summary = t('gp.auditSumCancelled');
     }
     if (ch.settled_currency && ch.settled_amount != null) {
-      subDetails.push(`Paid as ${formatMoney(ch.settled_amount, ch.settled_currency)}${ch.exchange_rate ? ` (@ ${ch.exchange_rate})` : ''}`);
+      subDetails.push(t('settle.settledAs', { amount: formatMoney(ch.settled_amount, ch.settled_currency), rate: ch.exchange_rate || '' }));
     }
     if (ch.previous_status && ch.status && ch.previous_status !== ch.status) {
-      subDetails.push(`Status: ${strVal(ch.previous_status)} → ${strVal(ch.status)}`);
+      subDetails.push(t('gp.auditStatusChange', { from: strVal(ch.previous_status), to: strVal(ch.status) }));
     } else if (action === 'delete' && ch.previous_status) {
-      subDetails.push(`Was ${strVal(ch.previous_status)}`);
+      subDetails.push(t('gp.auditWasStatus', { status: strVal(ch.previous_status) }));
     }
   } else if (type === 'settlement_attachment') {
     primaryDetail = ch.filename ? `📎 ${strVal(ch.filename)}` : '';
     if (action === 'upload') {
-      badgeText = 'Proof added';
+      badgeText = t('gp.auditProofAdded');
       badgeKind = 'create';
-      summary = 'uploaded settlement proof';
+      summary = t('gp.auditSumProofAdded');
     } else if (action === 'delete') {
-      badgeText = 'Proof removed';
+      badgeText = t('gp.auditProofRemoved');
       badgeKind = 'delete';
-      summary = 'removed settlement proof';
+      summary = t('gp.auditSumProofRemoved');
     }
   } else if (type === 'expense') {
     const desc = strVal(ch.description || ch.prev_description);
     const amt = fmtMoney(ch.amount);
     const payer = strVal(ch.payer) || memberName(ch.payer_id);
     if (action === 'create') {
-      badgeText = 'Added';
+      badgeText = t('gp.auditAdded');
       badgeKind = 'create';
-      summary = 'added expense';
+      summary = t('gp.auditSumExpAdded');
     } else if (action === 'update') {
-      badgeText = 'Edited';
+      badgeText = t('gp.auditEdited');
       badgeKind = 'update';
-      summary = 'edited expense';
+      summary = t('gp.auditSumExpEdited');
     } else if (action === 'delete') {
-      badgeText = 'Deleted';
+      badgeText = t('gp.auditDeleted');
       badgeKind = 'delete';
-      summary = 'deleted expense';
+      summary = t('gp.auditSumExpDeleted');
     }
     const parts = [];
     if (desc) parts.push(desc);
     if (amt) parts.push(amt);
-    if (payer) parts.push(`paid by ${payer}`);
+    if (payer) parts.push(t('gp.auditPaidBy', { name: payer }));
     primaryDetail = parts.join(' · ');
 
     if (action === 'update') {
       if (ch.prev_amount != null && ch.amount != null && Number(ch.prev_amount) !== Number(ch.amount)) {
-        subDetails.push(`Amount: ${fmtMoney(ch.prev_amount)} → ${fmtMoney(ch.amount)}`);
+        subDetails.push(t('gp.auditAmountChange', { from: fmtMoney(ch.prev_amount), to: fmtMoney(ch.amount) }));
       }
       if (ch.prev_description && ch.description && ch.prev_description !== ch.description) {
-        subDetails.push(`Description: "${strVal(ch.prev_description)}" → "${strVal(ch.description)}"`);
+        subDetails.push(t('gp.auditDescChange', { from: strVal(ch.prev_description), to: strVal(ch.description) }));
       }
       if (ch.prev_payer && payer && ch.prev_payer !== payer) {
-        subDetails.push(`Payer: ${strVal(ch.prev_payer)} → ${payer}`);
+        subDetails.push(t('gp.auditPayerChange', { from: strVal(ch.prev_payer), to: payer }));
       }
     }
     const meta = [];
@@ -168,31 +169,31 @@ function describeAuditEntry(entry, members, baseCurrency = DEFAULT_CURRENCY) {
       const splitStr = Object.entries(ch.splits)
         .map(([n, v]) => `${n} ${fmtMoney(v)}`)
         .join(', ');
-      if (splitStr) subDetails.push(`Splits: ${splitStr}`);
+      if (splitStr) subDetails.push(t('gp.auditSplits', { list: splitStr }));
     }
   } else if (type === 'member') {
-    if (action === 'create') { badgeText = 'Added'; badgeKind = 'create'; summary = 'added member'; }
-    else if (action === 'update') { badgeText = 'Updated'; badgeKind = 'update'; summary = 'updated member'; }
-    else if (action === 'delete') { badgeText = 'Removed'; badgeKind = 'delete'; summary = 'removed member'; }
+    if (action === 'create') { badgeText = t('gp.auditAdded'); badgeKind = 'create'; summary = t('gp.auditSumMemAdded'); }
+    else if (action === 'update') { badgeText = t('gp.auditUpdated'); badgeKind = 'update'; summary = t('gp.auditSumMemUpdated'); }
+    else if (action === 'delete') { badgeText = t('gp.auditRemoved'); badgeKind = 'delete'; summary = t('gp.auditSumMemRemoved'); }
     if (ch.name) {
       primaryDetail = strVal(ch.name);
       const otherKeys = Object.keys(ch).filter(k => k !== 'name' && k !== 'group_code');
-      if (otherKeys.length > 0) subDetails.push(`Updated: ${otherKeys.join(', ')}`);
+      if (otherKeys.length > 0) subDetails.push(t('gp.auditUpdatedFields', { fields: otherKeys.join(', ') }));
     } else {
       primaryDetail = Object.keys(ch).filter(k => k !== 'group_code').join(', ');
     }
     if (action === 'delete' && ch.balance != null) {
-      subDetails.push(`Balance: ${fmtMoney(ch.balance)}${ch.force ? ' (forced)' : ''}`);
+      subDetails.push(`${t('gp.auditBalance', { amount: fmtMoney(ch.balance) })}${ch.force ? ' (forced)' : ''}`);
     }
   } else if (type === 'subgroup') {
-    if (action === 'create') { badgeText = 'Added'; badgeKind = 'create'; summary = 'created subgroup'; }
-    else if (action === 'update') { badgeText = 'Updated'; badgeKind = 'update'; summary = 'updated subgroup'; }
-    else if (action === 'delete') { badgeText = 'Deleted'; badgeKind = 'delete'; summary = 'deleted subgroup'; }
+    if (action === 'create') { badgeText = t('gp.auditAdded'); badgeKind = 'create'; summary = t('gp.auditSumSgCreated'); }
+    else if (action === 'update') { badgeText = t('gp.auditUpdated'); badgeKind = 'update'; summary = t('gp.auditSumSgUpdated'); }
+    else if (action === 'delete') { badgeText = t('gp.auditDeleted'); badgeKind = 'delete'; summary = t('gp.auditSumSgDeleted'); }
     primaryDetail = strVal(ch.label);
   } else if (type === 'attachment') {
-    badgeText = action === 'upload' ? 'Uploaded' : 'Deleted';
+    badgeText = action === 'upload' ? t('gp.auditUploaded') : t('gp.auditDeleted');
     badgeKind = action === 'upload' ? 'create' : 'delete';
-    summary = action === 'upload' ? 'uploaded receipt' : 'deleted receipt';
+    summary = action === 'upload' ? t('gp.auditSumAttUploaded') : t('gp.auditSumAttDeleted');
     primaryDetail = ch.filename ? `📎 ${strVal(ch.filename)}` : '';
   } else if (type === 'group') {
     badgeText = action;
@@ -236,6 +237,8 @@ function GroupPage({
   isAdmin,
   auditEntries,
   onRefresh,
+  onRefreshLedger,
+  onHistoryOpen,
   info,
   infoLoading,
   infoError,
@@ -244,6 +247,7 @@ function GroupPage({
   rosterLocked = false,
   loading = false,
 }) {
+  const refreshLedger = onRefreshLedger || onRefresh;
   const { lang, setLang, t } = useI18n();
   const [tab, setTab] = useState('expenses');
   const [activitySub, setActivitySub] = useState('list'); // 'list' | 'summary' | 'history'
@@ -331,6 +335,12 @@ function GroupPage({
     document.documentElement.dataset.theme = theme;
     try { localStorage.setItem('splitdumb_theme', theme); } catch {}
   }, [theme]);
+
+  useEffect(() => {
+    if (features.auditLog && tab === 'expenses' && activitySub === 'history') {
+      onHistoryOpen?.();
+    }
+  }, [features.auditLog, tab, activitySub, onHistoryOpen]);
 
   useEffect(() => {
     if (!showMoreMenu) return;
@@ -601,28 +611,28 @@ function GroupPage({
 
   const removeMember = async (id, name) => {
     if (!adapter?.removeMember) return;
-    askConfirm('Remove member', `Remove ${name}? This will delete their expenses and splits.`, async () => {
+    askConfirm(t('gp.deleteMemberTitle'), t('gp.deleteMemberMsg', { name }), async () => {
       try {
         await adapter.removeMember(id, name);
         if (editingMemberId === id) setEditingMemberId(null);
         if (onRefresh) onRefresh();
       } catch (err) { setError(err.message); }
-    }, 'Remove');
+    }, t('exp.remove'));
   };
 
   const deleteExpense = async (id) => {
-    askConfirm('Delete expense', 'Delete this expense? This cannot be undone.', async () => {
+    askConfirm(t('gp.deleteExpenseTitle'), t('gp.deleteExpenseSimpleMsg'), async () => {
       try {
         await adapter.deleteExpense(id);
-        if (onRefresh) onRefresh();
+        if (refreshLedger) refreshLedger();
       } catch (err) { setError(err.message); }
-    }, '🗑 Delete');
+    }, `🗑 ${t('common.delete')}`);
   };
 
   const confirmSettlement = async (id) => {
     try {
       await adapter.confirmSettlement(id);
-      if (onRefresh) onRefresh();
+      if (refreshLedger) refreshLedger();
     } catch (err) { setError(err.message); }
   };
 
@@ -632,7 +642,7 @@ function GroupPage({
     setError('');
     try {
       await adapter.uploadSettlementAttachment(settlementId, file);
-      if (onRefresh) onRefresh();
+      if (refreshLedger) refreshLedger();
     } catch (err) {
       setError(err.message);
     } finally {
@@ -645,7 +655,7 @@ function GroupPage({
     setError('');
     try {
       await adapter.deleteSettlementAttachment(attId);
-      if (onRefresh) onRefresh();
+      if (refreshLedger) refreshLedger();
     } catch (err) {
       setError(err.message);
     }
@@ -655,7 +665,7 @@ function GroupPage({
     askConfirm(t('gp.unconfirmTitle'), t('gp.unconfirmMsg'), async () => {
       try {
         await adapter.unconfirmSettlement(id);
-        if (onRefresh) onRefresh();
+        if (refreshLedger) refreshLedger();
       } catch (err) { setError(err.message); }
     }, t('gp.unconfirmBtn'));
   };
@@ -663,17 +673,17 @@ function GroupPage({
   const disputeSettlement = async (id) => {
     try {
       await adapter.disputeSettlement(id);
-      if (onRefresh) onRefresh();
+      if (refreshLedger) refreshLedger();
     } catch (err) { setError(err.message); }
   };
 
   const cancelSettlement = async (id) => {
-    askConfirm('Cancel settlement', 'Cancel this settlement record? It will be removed.', async () => {
+    askConfirm(t('gp.cancelSettlementTitle'), t('gp.cancelSettlementMsg'), async () => {
       try {
         await adapter.cancelSettlement(id);
-        if (onRefresh) onRefresh();
+        if (refreshLedger) refreshLedger();
       } catch (err) { setError(err.message); }
-    }, '🗑 Cancel');
+    }, `🗑 ${t('common.cancel')}`);
   };
 
   // Pending (unconfirmed) payments keyed by "fromId|toId" — shown inline on debt rows
@@ -1048,7 +1058,7 @@ function GroupPage({
       setQaError('');
       setQaShowPicker(false);
       setQaExpanded(false);
-      if (onRefresh) onRefresh();
+      if (refreshLedger) refreshLedger();
     } catch (err) {
       setQaError(err.message);
     } finally {
@@ -1067,28 +1077,32 @@ function GroupPage({
         payload.settled_amount = Math.round(d.amount * parsedSettleRate * 100) / 100;
       }
       await adapter.addSettlement(payload);
-      if (onRefresh) onRefresh();
+      if (refreshLedger) refreshLedger();
     } catch (err) {
       setError(err.message);
     }
   };
 
   const pinnedNoteObj = (notes || []).find(n => n.pinned);
+  const stayFilledForStrip = isStayFilled(info);
+  const tripTravelCount = Array.isArray(info?.travel_plans) ? info.travel_plans.length : (info?.counts?.travel_plans || 0);
+  const tripListCount = Array.isArray(info?.lists) ? info.lists.length : (info?.counts?.lists || 0);
+  const tripNoteCount = Array.isArray(notes) ? notes.length : (info?.counts?.notes || 0);
   const hasTripContent = Boolean(
-    pinnedNoteObj || info?.counts?.stay || info?.counts?.travel_plans || info?.counts?.lists || info?.counts?.notes
+    pinnedNoteObj || stayFilledForStrip || tripTravelCount > 0 || tripListCount > 0 || tripNoteCount > 0
   );
   const tripStripSummary = (() => {
     if (pinnedNoteObj) {
-      const firstLine = (pinnedNoteObj.body || '').split('\n')[0];
+      const firstRaw = (pinnedNoteObj.body || '').split('\n').map(l => l.trim()).find(Boolean) || '';
+      const firstLine = stripNoteMarkdown(firstRaw);
       return pinnedNoteObj.title && firstLine ? `${pinnedNoteObj.title} · ${firstLine}` : (pinnedNoteObj.title || firstLine);
     }
-    const counts = info?.counts;
     const parts = [];
-    if (counts?.stay) parts.push('Stay');
-    if (counts?.travel_plans) parts.push(`${counts.travel_plans} arrival${counts.travel_plans === 1 ? '' : 's'}`);
-    if (counts?.lists) parts.push(`${counts.lists} list${counts.lists === 1 ? '' : 's'}`);
-    if (counts?.notes) parts.push(`${counts.notes} note${counts.notes === 1 ? '' : 's'}`);
-    return parts.length > 0 ? parts.join(' · ') : 'Notes, Stay, Wi-Fi, Lists & Arrivals';
+    if (stayFilledForStrip) parts.push(t('trip.stripStay'));
+    if (tripTravelCount > 0) parts.push(tripTravelCount === 1 ? t('trip.stripArrivalOne') : t('trip.stripArrivals', { count: tripTravelCount }));
+    if (tripListCount > 0) parts.push(tripListCount === 1 ? t('trip.stripListOne') : t('trip.stripLists', { count: tripListCount }));
+    if (tripNoteCount > 0) parts.push(tripNoteCount === 1 ? t('trip.stripNoteOne') : t('trip.stripNotes', { count: tripNoteCount }));
+    return parts.length > 0 ? parts.join(' · ') : t('gp.tripInfoTitle');
   })();
 
   const qaAmtNum = parseFloat(qaAmt) || 0;
@@ -1097,9 +1111,9 @@ function GroupPage({
     sg => Array.isArray(sg.head_ids) && sg.head_ids.length > 0 && (sg.member_ids || []).some(mid => qaMembers.includes(mid))
   );
   const qaSummaryLabel = qaMembers.length === (members?.length || 0)
-    ? `Everyone (${qaMembers.length})`
+    ? t('gp.everyoneCount', { count: qaMembers.length })
     : qaMembers.length === 0
-      ? 'No one selected'
+      ? t('gp.noneSelected')
       : qaMembers.map(id => members?.find(m => m.id === id)?.name).filter(Boolean).join(', ');
 
   return (
@@ -1121,8 +1135,8 @@ function GroupPage({
                   if (e.key === 'Escape') setEditingGroupName(false);
                 }}
               />
-              <button className="btn btn-primary btn-xs" onClick={saveGroupName}>Save</button>
-              <button className="btn btn-ghost btn-xs" onClick={() => setEditingGroupName(false)}>Cancel</button>
+              <button className="btn btn-primary btn-xs" onClick={saveGroupName}>{t('common.save')}</button>
+              <button className="btn btn-ghost btn-xs" onClick={() => setEditingGroupName(false)}>{t('common.cancel')}</button>
             </span>
           ) : (
             <>
@@ -1887,13 +1901,13 @@ function GroupPage({
                               if (sgs.length === 0) return null;
                               return (
                                 <div className="expense-detail-section">
-                                  <div className="expense-detail-label">Consolidated billing</div>
+                                  <div className="expense-detail-label">{t('gp.subgroupBilling')}</div>
                                   {sgs.map(sg => {
                                     const headNames = (sg.head_ids || []).map(hid => members?.find(m => m.id === hid)?.name || '?').join(', ');
                                     return (
                                       <div key={sg.id} className="expense-detail-row">
                                         <span className="expense-detail-name">{sg.label}</span>
-                                        <span className="expense-detail-share">Billed to {headNames}</span>
+                                        <span className="expense-detail-share">{t('gp.billedTo', { names: headNames })}</span>
                                       </div>
                                     );
                                   })}
@@ -1903,7 +1917,7 @@ function GroupPage({
                           })()}
                           {e.notes && (
                             <div className="expense-detail-section">
-                              <div className="expense-detail-label">Notes</div>
+                              <div className="expense-detail-label">{t('exp.notes')}</div>
                               <div className="expense-detail-notes">{e.notes}</div>
                             </div>
                           )}
@@ -1916,9 +1930,9 @@ function GroupPage({
                             </div>
                           )}
                           <div className="expense-actions-expanded" style={{ gap: 8, marginTop: 8 }}>
-                            <button className="btn btn-secondary btn-xs" style={{ width: 'auto' }} onClick={(ev) => { ev.stopPropagation(); setDuplicateExpenseId(null); setEditingExpenseId(e.id); setShowAddExpense(true); }}>Edit</button>
-                            <button className="btn btn-secondary btn-xs" style={{ width: 'auto' }} onClick={(ev) => { ev.stopPropagation(); setEditingExpenseId(null); setDuplicateExpenseId(e.id); setShowAddExpense(true); }}>Duplicate</button>
-                            <button className="btn btn-xs" style={{ width: 'auto', marginLeft: 'auto', background: 'var(--red-dim)', color: 'var(--red)' }} onClick={(ev) => { ev.stopPropagation(); deleteExpense(e.id); }}>Delete</button>
+                            <button className="btn btn-secondary btn-xs" style={{ width: 'auto' }} onClick={(ev) => { ev.stopPropagation(); setDuplicateExpenseId(null); setEditingExpenseId(e.id); setShowAddExpense(true); }}>{t('common.edit')}</button>
+                            <button className="btn btn-secondary btn-xs" style={{ width: 'auto' }} onClick={(ev) => { ev.stopPropagation(); setEditingExpenseId(null); setDuplicateExpenseId(e.id); setShowAddExpense(true); }}>{t('gp.duplicate')}</button>
+                            <button className="btn btn-xs" style={{ width: 'auto', marginLeft: 'auto', background: 'var(--red-dim)', color: 'var(--red)' }} onClick={(ev) => { ev.stopPropagation(); deleteExpense(e.id); }}>{t('common.delete')}</button>
                           </div>
                           </div>
                         </div>
@@ -1934,9 +1948,9 @@ function GroupPage({
           {activitySub === 'summary' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div className="shell-card" style={{ padding: 16 }}>
-                <div className="card-title">Spending by category</div>
+                <div className="card-title">{t('gp.categoryBreakdown')}</div>
                 {tripSummary.categories.length === 0 ? (
-                  <div className="empty-state" style={{ padding: '18px 0' }}><p>No expenses yet</p></div>
+                  <div className="empty-state" style={{ padding: '18px 0' }}><p>{t('gp.noExpensesYet')}</p></div>
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                     {tripSummary.categories.map(cat => (
@@ -1957,7 +1971,7 @@ function GroupPage({
               </div>
 
               <div className="shell-card" style={{ padding: 16 }}>
-                <div className="card-title">Per-person breakdown</div>
+                <div className="card-title">{t('gp.perPersonSummary')}</div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   {tripSummary.people.map(p => (
                     <div key={p.id} style={{
@@ -1970,12 +1984,12 @@ function GroupPage({
                           <span>{p.name}</span>
                           {coveredByHead[p.id] && (
                             <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)', fontWeight: 400 }}>
-                              (Billed to {coveredByHead[p.id]})
+                              ({t('gp.billedTo', { names: coveredByHead[p.id] })})
                             </span>
                           )}
                         </div>
                         <div style={{ fontSize: '0.74rem', color: 'var(--text-dim)', marginTop: 2 }}>
-                          Paid {fmtMoney(p.paid)} · Share {fmtMoney(p.share)}
+                          {t('gp.paidVsShare', { paid: fmtMoney(p.paid), share: fmtMoney(p.share) })}
                         </div>
                       </div>
                       <div className={p.net > 0.005 ? 'balance-positive' : p.net < -0.005 ? 'balance-negative' : 'balance-zero'} style={{ fontWeight: 700, fontVariantNumeric: 'tabular-nums', flexShrink: 0 }}>
@@ -2020,12 +2034,12 @@ function GroupPage({
                 </div>
                 <div className="shell-card" style={{ padding: 0 }} data-testid="audit-history-list">
                   {filteredEntries.length === 0 ? (
-                    <div className="empty-state"><p>No activity yet</p></div>
+                    <div className="empty-state"><p>{t('gp.noActivity')}</p></div>
                   ) : (
                     filteredEntries.map(entry => {
                       const d = new Date(entry.created_at + 'Z');
-                      const ts = Number.isNaN(d.getTime()) ? entry.created_at : d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-                      const info = describeAuditEntry(entry, members, baseCurrency);
+                      const ts = Number.isNaN(d.getTime()) ? entry.created_at : d.toLocaleString(lang === 'zh' ? 'zh-CN' : 'en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+                      const info = describeAuditEntry(entry, members, baseCurrency, t);
                       const badgeStyle = AUDIT_BADGE_STYLES[info.badgeKind] || AUDIT_BADGE_STYLES.other;
                       return (
                         <div key={entry.id} style={{ padding: '10px 14px', borderBottom: '1px solid var(--border)', fontSize: '0.82rem', display: 'flex', flexDirection: 'column', gap: 4 }}>
@@ -2035,7 +2049,7 @@ function GroupPage({
                                 {info.badgeText}
                               </span>
                               <span>
-                                <strong>{entry.member_name || 'System'}</strong> {info.summary}
+                                <strong>{entry.member_name || t('gp.auditSystem')}</strong> {info.summary}
                               </span>
                             </div>
                             <span style={{ color: 'var(--text-muted)', fontSize: '0.72rem', flexShrink: 0 }}>{ts}</span>
@@ -2616,8 +2630,8 @@ function GroupPage({
                         <div style={{ display: 'flex', flexDirection: 'column' }}>
                           {settlementLogs.map(entry => {
                             const d = new Date(entry.created_at + 'Z');
-                            const ts = Number.isNaN(d.getTime()) ? entry.created_at : d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-                            const info = describeAuditEntry(entry, members, baseCurrency);
+                            const ts = Number.isNaN(d.getTime()) ? entry.created_at : d.toLocaleString(lang === 'zh' ? 'zh-CN' : 'en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+                            const info = describeAuditEntry(entry, members, baseCurrency, t);
                             const badgeStyle = AUDIT_BADGE_STYLES[info.badgeKind] || AUDIT_BADGE_STYLES.other;
                             return (
                               <div key={entry.id} className="settlement-item" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 4, padding: '8px 0' }}>
@@ -2626,7 +2640,7 @@ function GroupPage({
                                     <span style={{ fontSize: '0.68rem', fontWeight: 600, padding: '1px 7px', borderRadius: '999px', background: badgeStyle.bg, color: badgeStyle.color }}>
                                       {info.badgeText}
                                     </span>
-                                    <span><strong>{entry.member_name || 'System'}</strong> {info.summary}</span>
+                                    <span><strong>{entry.member_name || t('gp.auditSystem')}</strong> {info.summary}</span>
                                   </div>
                                   <span style={{ color: 'var(--text-muted)', fontSize: '0.72rem', flexShrink: 0 }}>{ts}</span>
                                 </div>
@@ -2758,25 +2772,25 @@ function GroupPage({
                                     setSgNewMemberName('');
                                     setSgAddedMembers([]);
                                     setSgError('');
-                                    setShowSubgroupModal(true);
+                                  setShowSubgroupModal(true);
                                   }}
                                 >
-                                  Edit
+                                  {t('common.edit')}
                                 </button>
                                 <button
                                   type="button"
                                   className="btn btn-xs"
                                   style={{ width: 'auto', background: 'var(--red-dim)', color: 'var(--red)' }}
                                   onClick={async () => {
-                                    askConfirm('Delete subgroup', `Delete subgroup "${sg.label}"?`, async () => {
+                                    askConfirm(t('gp.deleteSubgroupTitle'), t('gp.deleteSubgroupMsg', { label: sg.label }), async () => {
                                       try {
                                         await adapter.deleteSubgroup(sg.id);
-                                        if (onRefresh) onRefresh();
+                                        if (refreshLedger) refreshLedger();
                                       } catch (err) { setError(err.message); }
-                                    }, 'Delete');
+                                    }, t('common.delete'));
                                   }}
                                 >
-                                  Delete
+                                  {t('common.delete')}
                                 </button>
                               </div>
                             </div>
@@ -2797,8 +2811,8 @@ function GroupPage({
                   padding: '12px 14px', borderBottom: '1px solid var(--border)',
                   display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.78rem',
                 }}>
-                  <span style={{ fontWeight: 700, color: 'var(--text)' }}>All People ({members?.length || 0})</span>
-                  <span style={{ color: 'var(--text-muted)', fontSize: '0.72rem' }}>Tap Edit on anyone to update name, Venmo/Zelle, or remove</span>
+                  <span style={{ fontWeight: 700, color: 'var(--text)' }}>{t('gp.peopleSection', { count: members?.length || 0 })}</span>
+                  <span style={{ color: 'var(--text-muted)', fontSize: '0.72rem' }}>{t('gp.peopleEditHint')}</span>
                 </div>
                 {(members || []).map((m, idx) => {
                   const bal = balances?.[m.id]?.balance || 0;
@@ -2812,13 +2826,13 @@ function GroupPage({
                           <span className="pcard-avatar" style={{ background: m.color || '#666', width: 32, height: 32, fontSize: '0.74rem' }}>{initialsOf(m.name)}</span>
                           <div style={{ minWidth: 0 }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                              <span style={{ fontWeight: 600, fontSize: '0.88rem' }}>{m.name}{isActor ? ' (you)' : ''}</span>
+                              <span style={{ fontWeight: 600, fontSize: '0.88rem' }}>{m.name}{isActor ? ` ${t('gp.youTag')}` : ''}</span>
                               {headLabel && (
-                                <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>Billed to {headLabel}</span>
+                                <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>{t('gp.billedTo', { names: headLabel })}</span>
                               )}
                             </div>
                             <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                              {[m.venmo_link ? `Venmo: ${m.venmo_link}` : null, m.zelle_handle ? `Zelle: ${m.zelle_handle}` : null].filter(Boolean).join(' · ') || 'No payment handle set'}
+                              {[m.venmo_link ? `Venmo: ${m.venmo_link}` : null, m.zelle_handle ? `Zelle: ${m.zelle_handle}` : null].filter(Boolean).join(' · ') || t('gp.noPaymentHandle')}
                             </div>
                           </div>
                         </div>
@@ -2844,7 +2858,7 @@ function GroupPage({
                                 }
                               }}
                             >
-                              {isEditingThis ? 'Close' : 'Edit'}
+                              {isEditingThis ? t('common.close') : t('common.edit')}
                             </button>
                           )}
                         </div>
@@ -2877,7 +2891,7 @@ function GroupPage({
                             <input
                               className="form-input"
                               style={{ padding: '7px 10px', fontSize: '0.82rem' }}
-                              placeholder="Name"
+                              placeholder={t('gp.memberNamePh')}
                               value={memberEditDraft.name}
                               onChange={e => setMemberEditDraft(d => ({ ...d, name: e.target.value }))}
                               maxLength={30}
@@ -2885,14 +2899,14 @@ function GroupPage({
                             <input
                               className="form-input"
                               style={{ padding: '7px 10px', fontSize: '0.82rem' }}
-                              placeholder="Venmo link or @handle"
+                              placeholder={t('gp.venmoPh')}
                               value={memberEditDraft.venmo_link}
                               onChange={e => setMemberEditDraft(d => ({ ...d, venmo_link: e.target.value }))}
                             />
                             <input
                               className="form-input"
                               style={{ padding: '7px 10px', fontSize: '0.82rem' }}
-                              placeholder="Zelle email or phone"
+                              placeholder={t('gp.zellePh')}
                               value={memberEditDraft.zelle_handle}
                               onChange={e => setMemberEditDraft(d => ({ ...d, zelle_handle: e.target.value }))}
                             />
@@ -2979,7 +2993,7 @@ function GroupPage({
           features={features}
           actor={actor}
           onClose={() => { setShowAddExpense(false); setEditingExpenseId(null); setDuplicateExpenseId(null); }}
-          onSaved={() => { setShowAddExpense(false); setEditingExpenseId(null); setDuplicateExpenseId(null); if (onRefresh) onRefresh(); }}
+          onSaved={() => { setShowAddExpense(false); setEditingExpenseId(null); setDuplicateExpenseId(null); if (refreshLedger) refreshLedger(); }}
           AttachmentManager={AttachmentManager}
           attachmentProps={{ ...attachmentProps, ...(editingExpense ? { expenseId: editingExpenseId } : {}) }}
         />
@@ -3035,7 +3049,7 @@ function GroupPage({
                   await adapter.addSubgroup(payload);
                 }
                 setShowSubgroupModal(false);
-                if (onRefresh) onRefresh();
+                if (refreshLedger) refreshLedger();
               } catch (err) {
                 setSgError(err.message);
               } finally {
@@ -3043,10 +3057,10 @@ function GroupPage({
               }
             }}>
               <div className="form-group">
-                <label className="form-label">Label</label>
+                <label className="form-label">{t('gp.subgroupLabel')}</label>
                 <input
                   className="form-input"
-                  placeholder="e.g. Zhong Family, Car 1, Ski Crew"
+                  placeholder={t('gp.subgroupLabelPh')}
                   value={sgLabel}
                   onChange={e => setSgLabel(e.target.value)}
                   maxLength={50}
@@ -3054,7 +3068,7 @@ function GroupPage({
                 />
               </div>
               <div className="form-group">
-                <label className="form-label">Members</label>
+                <label className="form-label">{t('gp.subgroupMembers')}</label>
                 <div className="member-chips">
                   {modalMembers.map(m => {
                     const selected = sgMembers.includes(m.id);
@@ -3082,7 +3096,7 @@ function GroupPage({
                     <input
                       className="form-input"
                       style={{ flex: 1, padding: '6px 10px', fontSize: '0.82rem' }}
-                      placeholder="Add new member to group..."
+                      placeholder={t('gp.addPersonPlaceholder')}
                       value={sgNewMemberName}
                       onChange={e => setSgNewMemberName(e.target.value)}
                       maxLength={30}
@@ -3100,7 +3114,7 @@ function GroupPage({
                       disabled={sgAddingMember || !sgNewMemberName.trim()}
                       onClick={handleInlineAddMember}
                     >
-                      {sgAddingMember ? 'Adding...' : '+ Add member'}
+                      {sgAddingMember ? t('gp.adding') : t('gp.addMember')}
                     </button>
                   </div>
                 )}
@@ -3108,7 +3122,7 @@ function GroupPage({
               <div className="form-group">
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
                   <label className="form-label" style={{ marginBottom: 0 }}>
-                    Bill all shares to <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>(optional)</span>
+                    {t('gp.subgroupHeads')}
                   </label>
                   {sgHeads.length > 0 && (
                     <button
@@ -3117,7 +3131,7 @@ function GroupPage({
                       style={{ width: 'auto', fontSize: '0.72rem' }}
                       onClick={() => setSgHeads([])}
                     >
-                      Clear
+                      {t('gp.clear')}
                     </button>
                   )}
                 </div>
@@ -3176,7 +3190,7 @@ function GroupPage({
           adapter={adapter}
           actor={actor}
           onClose={() => setShowAddSettlement(false)}
-          onSaved={() => { setShowAddSettlement(false); if (onRefresh) onRefresh(); }}
+          onSaved={() => { setShowAddSettlement(false); if (refreshLedger) refreshLedger(); }}
         />
       )}
       {showAccessModal && features.admin && isAdmin && adapter.updateGroupSettings && (

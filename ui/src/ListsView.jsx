@@ -16,7 +16,11 @@
 import { useState, useRef } from 'react';
 import { useI18n } from './i18n';
 
-const KIND_LABELS = { bring: 'Bring', buy: 'Buy', checkout: 'Checkout' };
+const KIND_KEYS = {
+  bring: 'trip.listsKindBring',
+  buy: 'trip.listsKindBuy',
+  checkout: 'trip.listsKindCheckout',
+};
 
 function ListsView({ info, members = [], adapter, onInfoPatch, onRefreshInfo, askConfirm, onLogExpense }) {
   const { t } = useI18n();
@@ -98,8 +102,8 @@ function ListsView({ info, members = [], adapter, onInfoPatch, onRefreshInfo, as
   };
 
   const askDeleteList = (l) => askConfirm(
-    'Delete list',
-    `Delete the list "${l.title}" and its ${(l.items || []).length} item${(l.items || []).length === 1 ? '' : 's'}? This cannot be undone.`,
+    t('trip.listsDeleteTitle'),
+    t('trip.listsDeleteMsg', { title: l.title, count: (l.items || []).length }),
     async () => {
       if (!adapter?.deleteList) return;
       try {
@@ -110,7 +114,7 @@ function ListsView({ info, members = [], adapter, onInfoPatch, onRefreshInfo, as
         setError(err?.message || 'Delete failed');
       }
     },
-    '🗑 Delete list',
+    `🗑 ${t('trip.listsDeleteBtn')}`,
   );
 
   const addItem = async (listId) => {
@@ -158,7 +162,7 @@ function ListsView({ info, members = [], adapter, onInfoPatch, onRefreshInfo, as
         patchLists(ls => ls.map(l => String(l.id) === String(listId)
           ? { ...l, items: (l.items || []).map(it => String(it.id) === String(serverItem.id) ? serverItem : it) }
           : l));
-        setError('Item was just changed by someone else — showing the latest version.');
+        setError(t('trip.listsItemConflictNotice'));
       } else {
         setError(err?.message || 'Could not update the item');
       }
@@ -185,7 +189,7 @@ function ListsView({ info, members = [], adapter, onInfoPatch, onRefreshInfo, as
         patchLists(ls => ls.map(l => String(l.id) === String(listId)
           ? { ...l, items: (l.items || []).map(it => String(it.id) === String(serverItem.id) ? serverItem : it) }
           : l));
-        setError('Item was just changed by someone else — showing the latest version.');
+        setError(t('trip.listsItemConflictNotice'));
       } else {
         setError(err?.message || 'Could not update the item');
       }
@@ -193,8 +197,8 @@ function ListsView({ info, members = [], adapter, onInfoPatch, onRefreshInfo, as
   };
 
   const askDeleteItem = (item, listId) => askConfirm(
-    'Delete item',
-    `Delete "${item.text}"? This cannot be undone.`,
+    t('trip.listsDeleteItemTitle'),
+    t('trip.listsDeleteItemMsg', { text: item.text }),
     async () => {
       if (!adapter?.deleteItem) return;
       try {
@@ -207,7 +211,7 @@ function ListsView({ info, members = [], adapter, onInfoPatch, onRefreshInfo, as
         setError(err?.message || 'Delete failed');
       }
     },
-    '🗑 Delete',
+    `🗑 ${t('common.delete')}`,
   );
 
   return (
@@ -216,8 +220,8 @@ function ListsView({ info, members = [], adapter, onInfoPatch, onRefreshInfo, as
       {lists.length === 0 && !newList && (
         <div className="empty-state">
           <span className="icon" style={{ color: 'var(--text-muted)' }}>✅</span>
-          <p>No shared lists yet</p>
-          <p style={{ fontSize: '0.82rem' }}>Groceries, who brings what, checkout chores…</p>
+          <p>{t('trip.listsEmptyTitle')}</p>
+          <p style={{ fontSize: '0.82rem' }}>{t('trip.listsEmptySub')}</p>
         </div>
       )}
       {lists.map(l => {
@@ -228,44 +232,44 @@ function ListsView({ info, members = [], adapter, onInfoPatch, onRefreshInfo, as
             <div className="ns-list-head">
               {editingThis ? (
                 <div className="ns-list-edit">
-                  <label className="ns-field-label" htmlFor={`ns-list-title-${l.id}`}>Title</label>
+                  <label className="ns-field-label" htmlFor={`ns-list-title-${l.id}`}>{t('trip.titleLabel')}</label>
                   <input id={`ns-list-title-${l.id}`} className="form-input" type="text" maxLength={60}
                     value={listForm.title} onChange={e => setListForm(prev => ({ ...prev, title: e.target.value }))} />
-                  <label className="ns-field-label" htmlFor={`ns-list-kind-${l.id}`}>Kind</label>
+                  <label className="ns-field-label" htmlFor={`ns-list-kind-${l.id}`}>{t('trip.listsKindLabel')}</label>
                   <select id={`ns-list-kind-${l.id}`} className="form-input" value={listForm.kind}
                     onChange={e => setListForm(prev => ({ ...prev, kind: e.target.value }))}>
-                    <option value="">Custom</option>
-                    <option value="bring">Bring</option>
-                    <option value="buy">Buy</option>
-                    <option value="checkout">Checkout</option>
+                    <option value="">{t('trip.listsKindCustom')}</option>
+                    <option value="bring">{t('trip.listsKindBring')}</option>
+                    <option value="buy">{t('trip.listsKindBuy')}</option>
+                    <option value="checkout">{t('trip.listsKindCheckout')}</option>
                   </select>
                   {conflict?.kind === 'list' && String(conflict.record.id) === String(l.id) && (
                     <div className="ns-conflict" role="alert">
-                      Changed by someone else since you started.
+                      {t('trip.listsConflictNotice')}
                       <div className="ns-conflict-actions">
-                        <button type="button" className="btn btn-ghost btn-xs" onClick={loadLatestList}>Load latest</button>
+                        <button type="button" className="btn btn-ghost btn-xs" onClick={loadLatestList}>{t('trip.loadLatest')}</button>
                       </div>
                     </div>
                   )}
                   <div className="ns-list-edit-actions">
-                    <button type="button" className="btn btn-ghost btn-xs" onClick={exitListEdit}>Cancel</button>
+                    <button type="button" className="btn btn-ghost btn-xs" onClick={exitListEdit}>{t('common.cancel')}</button>
                     <button type="button" className="btn btn-primary btn-xs"
-                      disabled={!(listForm?.title || '').trim()} onClick={saveList}>Save</button>
+                      disabled={!(listForm?.title || '').trim()} onClick={saveList}>{t('common.save')}</button>
                   </div>
                 </div>
               ) : (
                 <>
                   <span className="ns-list-title">{l.title}</span>
-                  {l.kind && <span className={`ns-kind ns-kind-${l.kind}`}>{KIND_LABELS[l.kind] || l.kind}</span>}
+                  {l.kind && <span className={`ns-kind ns-kind-${l.kind}`}>{KIND_KEYS[l.kind] ? t(KIND_KEYS[l.kind]) : l.kind}</span>}
                   <span className="ns-flex" />
-                  <button type="button" className="btn btn-ghost btn-xs" onClick={() => startEditList(l)}>✏️ Edit</button>
-                  <button type="button" className="btn btn-danger-outline btn-xs" onClick={() => askDeleteList(l)}>🗑 Delete</button>
+                  <button type="button" className="btn btn-ghost btn-xs" onClick={() => startEditList(l)}>✏️ {t('common.edit')}</button>
+                  <button type="button" className="btn btn-danger-outline btn-xs" onClick={() => askDeleteList(l)}>🗑 {t('common.delete')}</button>
                 </>
               )}
             </div>
             {!editingThis && (
               <>
-                {items.length === 0 && <div className="ns-list-empty">No items yet — add one below</div>}
+                {items.length === 0 && <div className="ns-list-empty">{t('trip.listsNoItems')}</div>}
                 {items.map(it => {
                   const pending = pendingItems.has(String(it.id));
                   return (
@@ -300,7 +304,7 @@ function ListsView({ info, members = [], adapter, onInfoPatch, onRefreshInfo, as
                         ))}
                       </select>
                       <button type="button" className="btn btn-danger-outline btn-xs"
-                        onClick={() => askDeleteItem(it, l.id)}>🗑 Delete</button>
+                        onClick={() => askDeleteItem(it, l.id)}>🗑 {t('common.delete')}</button>
                     </div>
                   );
                 })}
@@ -309,12 +313,12 @@ function ListsView({ info, members = [], adapter, onInfoPatch, onRefreshInfo, as
                     className="form-input"
                     type="text"
                     maxLength={200}
-                    placeholder="Add an item…"
+                    placeholder={t('trip.addItemPlaceholder')}
                     value={addItemText[l.id] || ''}
                     onChange={e => setItemText(l.id, e.target.value)}
                     onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addItem(l.id); } }}
                   />
-                  <button type="button" className="btn btn-ghost btn-xs" onClick={() => addItem(l.id)}>＋ Add</button>
+                  <button type="button" className="btn btn-ghost btn-xs" onClick={() => addItem(l.id)}>{t('trip.listsAddItemBtn')}</button>
                 </div>
               </>
             )}
@@ -323,30 +327,30 @@ function ListsView({ info, members = [], adapter, onInfoPatch, onRefreshInfo, as
       })}
       {newList ? (
         <div className="ns-list-card ns-list-new">
-          <label className="ns-field-label" htmlFor="ns-new-list-title">Title</label>
+          <label className="ns-field-label" htmlFor="ns-new-list-title">{t('trip.titleLabel')}</label>
           <input id="ns-new-list-title" className="form-input" type="text" maxLength={60}
-            placeholder="e.g. Groceries, Bring, Checkout…"
+            placeholder={t('trip.listsTitlePh')}
             value={newList.title} onChange={e => setNewList(prev => ({ ...prev, title: e.target.value }))}
             onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); createList(); } }} />
-          <label className="ns-field-label" htmlFor="ns-new-list-kind">Kind</label>
+          <label className="ns-field-label" htmlFor="ns-new-list-kind">{t('trip.listsKindLabel')}</label>
           <select id="ns-new-list-kind" className="form-input" value={newList.kind}
             onChange={e => setNewList(prev => ({ ...prev, kind: e.target.value }))}>
-            <option value="">Custom</option>
-            <option value="bring">Bring</option>
-            <option value="buy">Buy</option>
-            <option value="checkout">Checkout</option>
+            <option value="">{t('trip.listsKindCustom')}</option>
+            <option value="bring">{t('trip.listsKindBring')}</option>
+            <option value="buy">{t('trip.listsKindBuy')}</option>
+            <option value="checkout">{t('trip.listsKindCheckout')}</option>
           </select>
           <div className="ns-list-edit-actions">
-            <button type="button" className="btn btn-ghost btn-xs" onClick={() => setNewList(null)}>Cancel</button>
+            <button type="button" className="btn btn-ghost btn-xs" onClick={() => setNewList(null)}>{t('common.cancel')}</button>
             <button type="button" className="btn btn-primary btn-xs" disabled={!(newList.title || '').trim()} onClick={createList}>
-              Create list
+              {t('trip.listsCreateBtn')}
             </button>
           </div>
         </div>
       ) : (
         <button type="button" className="ns-add-btn" onClick={startNewList}>{t('trip.newList')}</button>
       )}
-      <p className="ns-lists-hint">{writing ? 'Saving…' : 'Checking something off never creates an expense.'}</p>
+      <p className="ns-lists-hint">{writing ? t('trip.statusSaving') : t('trip.listsHint')}</p>
     </fieldset>
   );
 }

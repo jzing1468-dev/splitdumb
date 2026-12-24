@@ -29,9 +29,11 @@ import ConfirmDialog from './ConfirmDialog';
 import NotesIndex from './NotesIndex';
 import NoteReader from './NoteReader';
 import NoteEditor from './NoteEditor';
-import { searchNotes, sortNotes } from './noteSearch';
+import { searchNotes, sortNotes, toggleNoteTaskLine } from './noteSearch';
+import { useI18n } from './i18n';
 
-function NotesWorkspace({ ref, active = false, notes = [], members = [], actor, adapter, onRefresh, onEscapeBottom, onCloseRequest }) {
+function NotesWorkspace({ ref, active = false, notes = [], members = [], actor, adapter, onRefresh, onCountChange, onEscapeBottom, onCloseRequest }) {
+  const { t } = useI18n();
   const [view, setView] = useState('index');          // 'index' | 'reader' | 'editor'
   const [selectedId, setSelectedId] = useState(null); // note id (string); 'new' while drafting
   const [query, setQuery] = useState('');
@@ -39,14 +41,23 @@ function NotesWorkspace({ ref, active = false, notes = [], members = [], actor, 
   const [drafts, setDrafts] = useState({});           // { [id]: { title, body, base } }
   const [overlay, setOverlay] = useState({});         // { [id]: savedNote | null }
   const [saving, setSaving] = useState(false);
+  const [taskPending, setTaskPending] = useState(false);
   const [error, setError] = useState('');
   const [conflict, setConflict] = useState(null);     // current server note from a 409
   const [confirm, setConfirm] = useState(null);
 
   const searchRef = useRef(null);
   const savingRef = useRef(false); // synchronous guard, including same-tick shortcuts
+  const taskSavingRef = useRef(false);
   // Escape handling reads the latest state through a ref so one listener suffices
   const escapeRef = useRef(() => {});
+
+  const templates = useMemo(() => [
+    { key: 'itinerary', label: t('trip.tplItinerary'), title: t('trip.tplItineraryTitle'), body: t('trip.tplItineraryBody') },
+    { key: 'food', label: t('trip.tplFood'), title: t('trip.tplFoodTitle'), body: t('trip.tplFoodBody') },
+    { key: 'house', label: t('trip.tplHouse'), title: t('trip.tplHouseTitle'), body: t('trip.tplHouseBody') },
+    { key: 'packing', label: t('trip.tplPacking'), title: t('trip.tplPackingTitle'), body: t('trip.tplPackingBody') },
+  ], [t]);
 
   // Notes with reconciled mutation results overlaid. An overlay entry wins
   // only while it is at least as fresh as the props row (revision compare), so
@@ -66,6 +77,10 @@ function NotesWorkspace({ ref, active = false, notes = [], members = [], actor, 
     }
     return out;
   }, [notes, overlay]);
+
+  useEffect(() => {
+    onCountChange?.(effectiveNotes.length);
+  }, [effectiveNotes.length, onCountChange]);
 
   // Retire acknowledged saved rows so a later remote deletion is visible.
   // Keep local deletion tombstones for this workspace's lifetime: an already
@@ -113,15 +128,43 @@ function NotesWorkspace({ ref, active = false, notes = [], members = [], actor, 
     setConflict(null);
   };
 
+  const openTemplate = (tpl) => {
+    const apply = () => {
+      setDrafts(prev => ({
+        ...prev,
+        new: { title: tpl.title, body: tpl.body, base: { title: '', body: '', revision: undefined } },
+      }));
+      setSelectedId('new');
+      setView('editor');
+      setError('');
+      setConflict(null);
+    };
+    if (drafts.new && isDirty('new')) {
+      askDiscard(apply);
+      return;
+    }
+    apply();
+  };
+
+  const quickAddNote = async (rawText) => {
+    const text = String(rawText || '').trim();
+    if (!text || !adapter?.addNote) return null;
+    const saved = await adapter.addNote({ body: text, pinned: false });
+    setOverlay(prev => ({ ...prev, [String(saved.id)]: saved }));
+    setError('');
+    if (onRefresh) onRefresh();
+    return saved;
+  };
+
   const goView = (dest) => {
     if (dest === 'reader' && selectedId !== 'new' && noteById(selectedId)) setView('reader');
     else setView('index');
   };
 
   const askDiscard = (after) => setConfirm({
-    title: 'Discard changes?',
-    message: 'Your unsaved note text will be lost.',
-    confirmLabel: 'Discard',
+    title: t('trip.discardTitle'),
+    message: t('trip.discardMsg'),
+    confirmLabel: t('trip.discard'),
     action: after,
   });
 
@@ -215,19 +258,44 @@ function NotesWorkspace({ ref, active = false, notes = [], members = [], actor, 
     } catch (err) {
       if (err && err.status === 409 && err.note) {
         setOverlay(prev => ({ ...prev, [String(err.note.id)]: err.note }));
-        setError('Note was just changed by someone else — showing the latest version.');
+        setError(t('trip.concurrentUpdateNotice'));
       } else {
         setError((err && err.message) || 'Could not update the pin');
       }
     }
   };
 
+  const toggleTask = async (note, lineIndex) => {
+    const nextBody = toggleNoteTaskLine(note?.body, lineIndex);
+    if (!nextBody || !adapter?.editNote || taskSavingRef.current) return;
+    taskSavingRef.current = true;
+    setTaskPending(true);
+    setError('');
+    try {
+      const saved = await adapter.editNote(note.id, { body: nextBody, expected_revision: note.revision });
+      setOverlay(prev => ({ ...prev, [String(saved.id)]: saved }));
+      const noteKey = String(note.id);
+      if (drafts[noteKey] && !isDirty(noteKey)) discardDraft(noteKey);
+      if (onRefresh) onRefresh();
+    } catch (err) {
+      if (err && err.status === 409 && err.note) {
+        setOverlay(prev => ({ ...prev, [String(err.note.id)]: err.note }));
+        setError(t('trip.concurrentUpdateNotice'));
+      } else {
+        setError((err && err.message) || 'Save failed');
+      }
+    } finally {
+      taskSavingRef.current = false;
+      setTaskPending(false);
+    }
+  };
+
   const askDelete = (note) => setConfirm({
-    title: 'Delete note',
+    title: t('trip.deleteNoteTitle'),
     message: String(note.title || '').trim()
-      ? `Delete the note "${note.title}"? This cannot be undone.`
-      : 'Delete this note? This cannot be undone.',
-    confirmLabel: '🗑 Delete',
+      ? t('trip.deleteNoteNamedMsg', { title: note.title })
+      : t('trip.deleteNoteUnnamedMsg'),
+    confirmLabel: `🗑 ${t('common.delete')}`,
     action: async () => {
       if (!adapter) return;
       try {
@@ -282,12 +350,18 @@ function NotesWorkspace({ ref, active = false, notes = [], members = [], actor, 
           totalNotes={effectiveNotes.length}
           pinnedRows={pinnedRows}
           rows={otherRows}
+          members={members}
           query={query}
           onQueryChange={setQuery}
           sort={sort}
           onSortToggle={() => setSort(s => (s === 'updated' ? 'title' : 'updated'))}
           onOpen={(id) => { setSelectedId(String(id)); setView('reader'); setError(''); }}
           onNew={() => openEditor('new')}
+          canCreate={Boolean(adapter?.addNote)}
+          onQuickAdd={quickAddNote}
+          templates={templates}
+          onSelectTemplate={openTemplate}
+          onTogglePin={adapter?.editNote ? togglePin : undefined}
           searchRef={searchRef}
         />
       )}
@@ -295,21 +369,28 @@ function NotesWorkspace({ ref, active = false, notes = [], members = [], actor, 
         selectedNote ? (
           <NoteReader
             note={selectedNote}
+            members={members}
             onBack={() => setView('index')}
             onEdit={() => openEditor(selectedNote.id)}
             onTogglePin={togglePin}
+            onToggleTask={adapter?.editNote ? toggleTask : undefined}
+            taskPending={taskPending}
             onDelete={askDelete}
           />
         ) : (
           <div className="empty-state">
-            <button type="button" className="btn btn-ghost btn-xs ns-back" onClick={() => setView('index')}>← All notes</button>
-            <p>This note is no longer available.</p>
+            <button type="button" className="btn btn-ghost btn-xs ns-back" onClick={() => setView('index')}>{t('trip.allNotes')}</button>
+            <p>{t('trip.noteUnavailable')}</p>
           </div>
         )
       )}
       {view === 'editor' && draft && (
         <NoteEditor
           draft={draft}
+          isNew={selectedId === 'new'}
+          isDirty={isDirty(selectedId)}
+          templates={templates}
+          onSelectTemplate={openTemplate}
           onDraftChange={(patch) => {
             if (savingRef.current) return;
             setDrafts(prev => ({

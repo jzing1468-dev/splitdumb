@@ -16,7 +16,11 @@ import { useState, useRef } from 'react';
 import { fmtWallDateTime, fmtNoteDate } from './dateFormat';
 import { useI18n } from './i18n';
 
-const STATUS_LABELS = { planned: 'Planned', on_the_way: 'On the way', arrived: 'Arrived' };
+const STATUS_KEYS = {
+  planned: 'trip.arrivalsStatusPlanned',
+  on_the_way: 'trip.arrivalsStatusMoving',
+  arrived: 'trip.arrivalsStatusArrived',
+};
 
 const formOfPlan = (plan) => ({
   arrival_at: plan?.arrival_at || '',
@@ -50,79 +54,80 @@ function byArrival(a, b) {
   return av < bv ? -1 : av > bv ? 1 : 0;
 }
 
-function StatusBadge({ status }) {
+function StatusBadge({ status, t }) {
   const cls = status === 'arrived' ? 'arrived' : status === 'on_the_way' ? 'moving' : 'planned';
-  return <span className={`ns-status ns-status-${cls}`}>{STATUS_LABELS[status] || status}</span>;
+  const label = STATUS_KEYS[status] ? t(STATUS_KEYS[status]) : status;
+  return <span className={`ns-status ns-status-${cls}`}>{label}</span>;
 }
 
-function PlanForm({ form, setForm, members, saving, error, conflict, onSave, onLoadLatest, onCancel, onDelete, isExisting }) {
+function PlanForm({ form, setForm, members, saving, error, conflict, onSave, onLoadLatest, onCancel, onDelete, isExisting, t }) {
   const set = (k) => (e) => setForm(prev => ({ ...prev, [k]: e.target.value }));
   return (
     <fieldset className="ns-edit-form" disabled={saving} style={{ minWidth: 0, margin: 0 }}>
       {conflict && (
         <div className="ns-conflict" role="alert">
-          This plan was updated by someone else since you started.
+          {t('trip.arrivalsConflictNotice')}
           <div className="ns-conflict-actions">
-            <button type="button" className="btn btn-ghost btn-xs" onClick={onLoadLatest}>Load latest</button>
+            <button type="button" className="btn btn-ghost btn-xs" onClick={onLoadLatest}>{t('trip.loadLatest')}</button>
           </div>
         </div>
       )}
       {error && <div className="error" role="alert">{error}</div>}
       <div className="ns-form-grid">
         <div>
-          <label className="ns-field-label" htmlFor="ns-plan-arrival">Arrival</label>
+          <label className="ns-field-label" htmlFor="ns-plan-arrival">{t('trip.arrivalsArrival')}</label>
           <input id="ns-plan-arrival" className="form-input" type="datetime-local" value={form.arrival_at} onChange={set('arrival_at')} />
         </div>
         <div>
-          <label className="ns-field-label" htmlFor="ns-plan-departure">Departure</label>
+          <label className="ns-field-label" htmlFor="ns-plan-departure">{t('trip.arrivalsDeparture')}</label>
           <input id="ns-plan-departure" className="form-input" type="datetime-local" value={form.departure_at} onChange={set('departure_at')} />
         </div>
       </div>
-      <label className="ns-field-label" htmlFor="ns-plan-arrival-place">Arrival place</label>
+      <label className="ns-field-label" htmlFor="ns-plan-arrival-place">{t('trip.arrivalsArrivalPlace')}</label>
       <input id="ns-plan-arrival-place" className="form-input" type="text" maxLength={120}
-        placeholder="e.g. Airport (JFK), Terminal 4" value={form.arrival_place} onChange={set('arrival_place')} />
-      <label className="ns-field-label" htmlFor="ns-plan-arrival-detail">Arrival details</label>
+        placeholder={t('trip.arrivalsArrivalPlacePh')} value={form.arrival_place} onChange={set('arrival_place')} />
+      <label className="ns-field-label" htmlFor="ns-plan-arrival-detail">{t('trip.arrivalsArrivalDetail')}</label>
       <input id="ns-plan-arrival-detail" className="form-input" type="text" maxLength={200}
-        placeholder="Flight number, transport…" value={form.arrival_detail} onChange={set('arrival_detail')} />
-      <label className="ns-field-label" htmlFor="ns-plan-departure-place">Departure place</label>
+        placeholder={t('trip.arrivalsArrivalDetailPh')} value={form.arrival_detail} onChange={set('arrival_detail')} />
+      <label className="ns-field-label" htmlFor="ns-plan-departure-place">{t('trip.arrivalsDeparturePlace')}</label>
       <input id="ns-plan-departure-place" className="form-input" type="text" maxLength={120}
-        placeholder="e.g. Airport (JFK)" value={form.departure_place} onChange={set('departure_place')} />
+        placeholder={t('trip.arrivalsDeparturePlacePh')} value={form.departure_place} onChange={set('departure_place')} />
       <label className="ns-check">
         <input type="checkbox" checked={form.pickup_requested}
           onChange={e => setForm(prev => ({ ...prev, pickup_requested: e.target.checked }))} />
-        Needs pickup
+        {t('trip.arrivalsNeedsPickup')}
       </label>
       <div className="ns-form-grid">
         <div>
-          <label className="ns-field-label" htmlFor="ns-plan-pickup-by">Pickup by</label>
+          <label className="ns-field-label" htmlFor="ns-plan-pickup-by">{t('trip.arrivalsPickupBy')}</label>
           <select id="ns-plan-pickup-by" className="form-input" value={form.pickup_by} onChange={set('pickup_by')}>
             <option value="">—</option>
             {members.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
           </select>
         </div>
         <div>
-          <label className="ns-field-label" htmlFor="ns-plan-status">Status</label>
+          <label className="ns-field-label" htmlFor="ns-plan-status">{t('trip.arrivalsStatus')}</label>
           <select id="ns-plan-status" className="form-input" value={form.status} onChange={set('status')}>
-            <option value="">— not shared —</option>
-            <option value="planned">Planned</option>
-            <option value="on_the_way">On the way</option>
-            <option value="arrived">Arrived</option>
+            <option value="">{t('trip.arrivalsStatusUnset')}</option>
+            <option value="planned">{t('trip.arrivalsStatusPlanned')}</option>
+            <option value="on_the_way">{t('trip.arrivalsStatusMoving')}</option>
+            <option value="arrived">{t('trip.arrivalsStatusArrived')}</option>
           </select>
         </div>
       </div>
-      <label className="ns-field-label" htmlFor="ns-plan-notes">Notes</label>
+      <label className="ns-field-label" htmlFor="ns-plan-notes">{t('trip.notes')}</label>
       <textarea id="ns-plan-notes" className="form-input ns-body-input" maxLength={500} rows={2}
-        placeholder="Anything else about the trip…" value={form.notes} onChange={set('notes')} />
+        placeholder={t('trip.arrivalsNotesPh')} value={form.notes} onChange={set('notes')} />
       <div className="ns-sticky-actions">
-        <span className="ns-sticky-status" aria-live="polite">{saving ? 'Saving…' : ''}</span>
-        <button type="button" className="btn btn-ghost btn-xs" onClick={onCancel}>Cancel</button>
+        <span className="ns-sticky-status" aria-live="polite">{saving ? t('trip.statusSaving') : ''}</span>
+        <button type="button" className="btn btn-ghost btn-xs" onClick={onCancel}>{t('common.cancel')}</button>
         <button type="button" className="btn btn-primary btn-xs" disabled={saving} onClick={onSave}>
-          {saving ? 'Saving…' : 'Save plan'}
+          {saving ? t('trip.statusSaving') : t('trip.arrivalsSaveBtn')}
         </button>
       </div>
       {isExisting && (
         <div className="ns-form-danger">
-          <button type="button" className="btn btn-danger-outline btn-xs" onClick={onDelete}>🗑 Delete plan</button>
+          <button type="button" className="btn btn-danger-outline btn-xs" onClick={onDelete}>🗑 {t('trip.arrivalsDeleteBtn')}</button>
         </div>
       )}
     </fieldset>
@@ -159,7 +164,7 @@ function TravelPlansView({ info, members = [], adapter, onInfoPatch, onRefreshIn
 
   const cancelEdit = () => {
     if (isDirty) {
-      askConfirm('Discard changes?', 'Your unsaved plan edits will be lost.', () => exitEdit(), 'Discard');
+      askConfirm(t('trip.discardTitle'), t('trip.arrivalsDiscardMsg'), () => exitEdit(), t('trip.discard'));
       return;
     }
     exitEdit();
@@ -213,8 +218,8 @@ function TravelPlansView({ info, members = [], adapter, onInfoPatch, onRefreshIn
   const askDeletePlan = () => {
     const member = memberById(editingId);
     askConfirm(
-      'Delete travel plan',
-      `Delete ${member?.name || 'this member'}'s travel plan? This cannot be undone.`,
+      t('trip.arrivalsDeleteTitle'),
+      t('trip.arrivalsDeleteMsg', { name: member?.name || t('trip.arrivalsMemberFallback') }),
       async () => {
         if (!adapter?.deleteTravelPlan || editingId == null) return;
         try {
@@ -229,7 +234,7 @@ function TravelPlansView({ info, members = [], adapter, onInfoPatch, onRefreshIn
           setError(err?.message || 'Delete failed');
         }
       },
-      '🗑 Delete plan',
+      `🗑 ${t('trip.arrivalsDeleteBtn')}`,
     );
   };
 
@@ -242,13 +247,13 @@ function TravelPlansView({ info, members = [], adapter, onInfoPatch, onRefreshIn
     return (
       <div className="ns-travel">
         <div className="ns-travel-editing-label">
-          Travel plan for <strong>{member?.name || plans.find(p => String(p.member_id) === editingId)?.member_name || 'member'}</strong>
+          {t('trip.arrivalsEditingFor')} <strong>{member?.name || plans.find(p => String(p.member_id) === editingId)?.member_name || t('trip.arrivalsMemberFallback')}</strong>
         </div>
         <PlanForm
           form={form} setForm={setForm} members={members}
           saving={saving} error={error} conflict={conflict}
           onSave={save} onLoadLatest={loadLatest} onCancel={cancelEdit}
-          onDelete={askDeletePlan} isExisting={Boolean(planByMember(editingId))} />
+          onDelete={askDeletePlan} isExisting={Boolean(planByMember(editingId))} t={t} />
       </div>
     );
   }
@@ -260,11 +265,11 @@ function TravelPlansView({ info, members = [], adapter, onInfoPatch, onRefreshIn
         <div className="empty-state">
           <span className="icon" style={{ color: 'var(--text-muted)' }}>🛬</span>
           <p>{t('trip.noArrivals')}</p>
-          <p style={{ fontSize: '0.82rem' }}>Add arrival and departure times so the group can coordinate pickups</p>
+          <p style={{ fontSize: '0.82rem' }}>{t('trip.arrivalsEmptySub')}</p>
         </div>
       ) : (
         <>
-          <div className="ns-section-label">Arrivals &amp; departures</div>
+          <div className="ns-section-label">{t('trip.arrivalsSection')}</div>
           {sorted.map(p => {
             const member = memberById(p.member_id);
             const name = p.member_name || member?.name || '?';
@@ -276,29 +281,29 @@ function TravelPlansView({ info, members = [], adapter, onInfoPatch, onRefreshIn
                   <div className="ns-travel-name">{name}</div>
                   {p.arrival_at && (
                     <div className="ns-travel-line">
-                      <span className="ns-travel-k">Arrives</span> {fmtWallDateTime(p.arrival_at)}
+                      <span className="ns-travel-k">{t('trip.arrivalsArrives')}</span> {fmtWallDateTime(p.arrival_at)}
                       {p.arrival_place && <span> · {p.arrival_place}</span>}
                       {p.arrival_detail && <span className="ns-travel-dim"> ({p.arrival_detail})</span>}
                     </div>
                   )}
                   {p.departure_at && (
                     <div className="ns-travel-line">
-                      <span className="ns-travel-k">Departs</span> {fmtWallDateTime(p.departure_at)}
+                      <span className="ns-travel-k">{t('trip.arrivalsDeparts')}</span> {fmtWallDateTime(p.departure_at)}
                       {p.departure_place && <span> · {p.departure_place}</span>}
                     </div>
                   )}
                   {!p.arrival_at && !p.departure_at && (
-                    <div className="ns-travel-line ns-travel-dim">No times shared yet</div>
+                    <div className="ns-travel-line ns-travel-dim">{t('trip.arrivalsNoTimes')}</div>
                   )}
                   {p.pickup_requested && (
-                    <div className="ns-travel-pickup">🚗 Needs pickup{p.pickup_by_name ? ` · ${p.pickup_by_name}` : p.pickup_by ? ` · ${memberById(p.pickup_by)?.name || 'someone'}` : ''}</div>
+                    <div className="ns-travel-pickup">🚗 {t('trip.arrivalsNeedsPickup')}{p.pickup_by_name ? ` · ${p.pickup_by_name}` : p.pickup_by ? ` · ${memberById(p.pickup_by)?.name || t('trip.arrivalsSomeone')}` : ''}</div>
                   )}
                   <div className="ns-travel-meta">
-                    {p.status ? <StatusBadge status={p.status} /> : null}
-                    {p.updated_at && <span>Updated {fmtNoteDate(p.updated_at)}</span>}
+                    {p.status ? <StatusBadge status={p.status} t={t} /> : null}
+                    {p.updated_at && <span>{t('trip.updatedAt', { date: fmtNoteDate(p.updated_at) })}</span>}
                   </div>
                 </div>
-                <button type="button" className="btn btn-ghost btn-xs" onClick={() => startEdit(p.member_id)}>✏️ Edit</button>
+                <button type="button" className="btn btn-ghost btn-xs" onClick={() => startEdit(p.member_id)}>✏️ {t('common.edit')}</button>
               </div>
             );
           })}
@@ -306,15 +311,15 @@ function TravelPlansView({ info, members = [], adapter, onInfoPatch, onRefreshIn
       )}
       {missing.length > 0 && (
         <>
-          <div className="ns-section-label">Not shared yet</div>
+          <div className="ns-section-label">{t('trip.arrivalsNotShared')}</div>
           {missing.map(m => (
             <div key={m.id} className="ns-travel-row">
               <span className="member-dot" style={{ background: m.color || '#999' }} aria-hidden="true" />
               <div className="ns-travel-main">
                 <div className="ns-travel-name">{m.name}</div>
-                <div className="ns-travel-line ns-travel-dim">No arrival plan yet</div>
+                <div className="ns-travel-line ns-travel-dim">{t('trip.arrivalsNoPlanYet')}</div>
               </div>
-              <button type="button" className="btn btn-ghost btn-xs" onClick={() => startEdit(m.id)}>＋ Add</button>
+              <button type="button" className="btn btn-ghost btn-xs" onClick={() => startEdit(m.id)}>{t('trip.arrivalsAddBtn')}</button>
             </div>
           ))}
         </>

@@ -20,7 +20,7 @@ function ProfileEdit({ member, adapter, onClose, onSaved }) {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!name.trim()) { setError('Name cannot be empty'); return; }
+    if (!name.trim()) { setError(t('profile.errNameEmpty')); return; }
     setSaving(true);
     setError('');
     try {
@@ -79,11 +79,13 @@ function ProfileEdit({ member, adapter, onClose, onSaved }) {
               Venmo
               <span style={{ color: 'var(--text-muted)', fontWeight: 400, marginLeft: 4 }}>{t('profile.optional')}</span>
             </label>
-            <input className="form-input" placeholder="venmo.com/username or @username"
+            <input className="form-input" placeholder={t('profile.venmoPh')}
               value={venmoLink} onChange={e => setVenmoLink(e.target.value)} />
             {venmoLink && (
               <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: 4 }}>
-                Saved as: {normalizeVenmo(venmoLink).startsWith('venmo.com/code?') ? 'Venmo code link' : normalizeVenmo(venmoLink)} · Opens Venmo app on tap
+                {t('profile.venmoSavedAs', {
+                  value: normalizeVenmo(venmoLink).startsWith('venmo.com/code?') ? t('profile.venmoCodeLink') : normalizeVenmo(venmoLink),
+                })}
               </div>
             )}
           </div>
@@ -93,7 +95,7 @@ function ProfileEdit({ member, adapter, onClose, onSaved }) {
               Zelle
               <span style={{ color: 'var(--text-muted)', fontWeight: 400, marginLeft: 4 }}>{t('profile.optional')}</span>
             </label>
-            <input className="form-input" placeholder="phone or email for Zelle"
+            <input className="form-input" placeholder={t('profile.zellePh')}
               value={zelleHandle} onChange={e => setZelleHandle(e.target.value)} />
           </div>
 

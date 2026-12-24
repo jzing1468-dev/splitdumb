@@ -1,12 +1,18 @@
-const initSqlJs = require('sql.js');
+const { DatabaseSync } = require('node:sqlite');
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 
 const DB_PATH = process.env.DB_PATH || path.join(__dirname, 'splitdumb.db');
+const MAX_CACHED_STMTS = 256;
+const SQLITE_HEADER = 'SQLite format 3\0';
+const VALID_CHECKPOINT_MODES = new Set(['PASSIVE', 'FULL', 'RESTART', 'TRUNCATE']);
 
-let db;
+let db = null;
 let ready = false;
+let dirty = false;
+let txDepth = 0;
+const stmtCache = new Map();
 
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS groups (
@@ -71,8 +77,11 @@ const SCHEMA = `
 
   CREATE INDEX IF NOT EXISTS idx_members_group ON members(group_id);
   CREATE INDEX IF NOT EXISTS idx_expenses_group ON expenses(group_id);
+  CREATE INDEX IF NOT EXISTS idx_expenses_group_created ON expenses(group_id, created_at DESC);
   CREATE INDEX IF NOT EXISTS idx_splits_expense ON splits(expense_id);
+  CREATE INDEX IF NOT EXISTS idx_splits_member ON splits(member_id);
   CREATE INDEX IF NOT EXISTS idx_settlements_group ON settlements(group_id);
+  CREATE INDEX IF NOT EXISTS idx_settlements_group_created ON settlements(group_id, created_at DESC);
   CREATE INDEX IF NOT EXISTS idx_groups_code ON groups(code);
 
   CREATE TABLE IF NOT EXISTS audit_log (
@@ -87,6 +96,7 @@ const SCHEMA = `
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
   CREATE INDEX IF NOT EXISTS idx_audit_group ON audit_log(group_id);
+  CREATE INDEX IF NOT EXISTS idx_audit_group_created ON audit_log(group_id, created_at DESC);
   CREATE INDEX IF NOT EXISTS idx_audit_member ON audit_log(member_id);
   CREATE INDEX IF NOT EXISTS idx_audit_entity ON audit_log(entity_type, entity_id);
 
@@ -147,243 +157,275 @@ const SCHEMA = `
   CREATE INDEX IF NOT EXISTS idx_group_admins_user ON group_admins(username);
 `;
 
-// Durable snapshot: write to a temp file, fsync, then atomically rename over
-// DB_PATH. On any failure dirty stays true and the error propagates so
-// callers can surface a 500 instead of acknowledging a lost write.
-function saveDb() {
-  if (!db) return;
-  const buffer = Buffer.from(db.export());
-  const tmpPath = DB_PATH + '.tmp';
-  let fd = null;
+function markDirty() { dirty = true; }
+
+function normalizeArgs(args) {
+  return args.map(v => (v === undefined ? null : v));
+}
+
+function normalizeRow(row) {
+  return row ? { ...row } : null;
+}
+
+function getCachedStmt(sql) {
+  let stmt = stmtCache.get(sql);
+  if (!stmt) {
+    if (stmtCache.size >= MAX_CACHED_STMTS) {
+      const oldestKey = stmtCache.keys().next().value;
+      if (oldestKey !== undefined) stmtCache.delete(oldestKey);
+    }
+    stmt = db.prepare(sql);
+    stmtCache.set(sql, stmt);
+  }
+  return stmt;
+}
+
+function wrapStmt(rawStmt) {
+  return {
+    run(...args) {
+      const info = rawStmt.run(...normalizeArgs(args));
+      markDirty();
+      return {
+        changes: Number(info.changes),
+        lastInsertRowid: info.lastInsertRowid != null ? Number(info.lastInsertRowid) : null,
+      };
+    },
+    get(...args) {
+      return normalizeRow(rawStmt.get(...normalizeArgs(args)));
+    },
+    all(...args) {
+      return rawStmt.all(...normalizeArgs(args)).map(r => ({ ...r }));
+    },
+    // No-op kept for backward compatibility with callers written for sql.js.
+    free() {},
+  };
+}
+
+function runOnce(sql, ...args) {
+  const info = getCachedStmt(sql).run(...normalizeArgs(args));
+  markDirty();
+  return {
+    changes: Number(info.changes),
+    lastInsertRowid: info.lastInsertRowid != null ? Number(info.lastInsertRowid) : null,
+  };
+}
+
+function getOnce(sql, ...args) {
+  return normalizeRow(getCachedStmt(sql).get(...normalizeArgs(args)));
+}
+
+function allOnce(sql, ...args) {
+  return getCachedStmt(sql).all(...normalizeArgs(args)).map(r => ({ ...r }));
+}
+
+function prepare(sql) {
+  return wrapStmt(db.prepare(sql));
+}
+
+function exec(sql) {
+  stmtCache.clear();
+  db.exec(sql);
+  markDirty();
+}
+
+// Re-entrant write transaction helper: outermost uses BEGIN IMMEDIATE so
+// concurrent writers serialize cleanly; nested calls use SAVEPOINTs.
+function transaction(fn) {
+  if (!db) throw new Error('Database not initialized');
+  if (txDepth === 0) {
+    txDepth = 1;
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const result = fn();
+      db.exec('COMMIT');
+      return result;
+    } catch (err) {
+      try { db.exec('ROLLBACK'); } catch { /* rollback best-effort */ }
+      throw err;
+    } finally {
+      txDepth = 0;
+    }
+  }
+  const depth = ++txDepth;
+  const spName = `sp_${depth}`;
+  db.exec(`SAVEPOINT ${spName}`);
   try {
-    fd = fs.openSync(tmpPath, 'w');
-    let offset = 0;
-    while (offset < buffer.length) {
-      const written = fs.writeSync(fd, buffer, offset, buffer.length - offset);
-      if (written === 0) throw new Error('Database snapshot write made no progress');
-      offset += written;
-    }
-    fs.fsyncSync(fd);
-    fs.closeSync(fd);
-    fd = null;
-    fs.renameSync(tmpPath, DB_PATH);
-    dirty = false;
+    const result = fn();
+    db.exec(`RELEASE SAVEPOINT ${spName}`);
+    return result;
   } catch (err) {
-    if (fd !== null) {
-      try { fs.closeSync(fd); } catch { /* fd already closed or unusable */ }
-    }
-    try { fs.unlinkSync(tmpPath); } catch { /* temp file may not exist */ }
-    dirty = true;
+    try {
+      db.exec(`ROLLBACK TO SAVEPOINT ${spName}`);
+      db.exec(`RELEASE SAVEPOINT ${spName}`);
+    } catch { /* savepoint rollback best-effort */ }
+    throw err;
+  } finally {
+    txDepth = depth - 1;
+  }
+}
+
+// Under WAL mode writes are already durable on COMMIT; saveDb() performs a
+// fast non-blocking WAL checkpoint and clears the dirty flag.
+function saveDb(mode = 'PASSIVE') {
+  if (!db) return;
+  const safeMode = VALID_CHECKPOINT_MODES.has(mode) ? mode : 'PASSIVE';
+  db.exec(`PRAGMA wal_checkpoint(${safeMode})`);
+  dirty = false;
+}
+
+// Produce a standalone, plain single-file SQLite snapshot atomically.
+function backupTo(destPath) {
+  if (!db) throw new Error('Database not initialized');
+  const tmpPath = destPath + '.tmp';
+  try { fs.unlinkSync(tmpPath); } catch { /* may not exist */ }
+  try {
+    db.prepare('VACUUM INTO ?').run(tmpPath);
+    fs.renameSync(tmpPath, destPath);
+  } catch (err) {
+    try { fs.unlinkSync(tmpPath); } catch { /* may not exist */ }
     throw err;
   }
 }
 
-// Auto-save every 5 seconds if dirty; dirty clears only on a successful save.
-let dirty = false;
-function markDirty() { dirty = true; }
+function close() {
+  stmtCache.clear();
+  txDepth = 0;
+  if (db) {
+    const handle = db;
+    db = null;
+    try { handle.exec('PRAGMA wal_checkpoint(TRUNCATE)'); } catch { /* best-effort */ }
+    try { handle.close(); } catch { /* best-effort */ }
+  }
+  ready = false;
+  dirty = false;
+}
 
-setInterval(() => {
-  if (dirty && db) {
-    try {
-      saveDb();
-    } catch (err) {
-      console.error('Autosave failed:', err.message);
+process.once('exit', () => {
+  try { close(); } catch { /* ignore on exit */ }
+});
+
+function validateExistingDbFile(dbPath) {
+  const dir = path.dirname(dbPath);
+  if (!fs.existsSync(dir)) {
+    throw new Error(`Database directory does not exist: ${dir}`);
+  }
+  let stat;
+  try {
+    stat = fs.statSync(dbPath);
+  } catch (e) {
+    if (e.code === 'ENOENT') return;
+    throw new Error(`Failed to read existing database at ${dbPath}: ${e.message}`);
+  }
+  if (stat.isDirectory()) {
+    throw new Error(`Database path is a directory: ${dbPath}`);
+  }
+  if (stat.size === 0) return;
+  if (stat.size < 16) {
+    throw new Error(`Invalid SQLite database header at ${dbPath}`);
+  }
+  let fd = null;
+  try {
+    fd = fs.openSync(dbPath, 'r');
+    const headerBuf = Buffer.alloc(16);
+    const bytesRead = fs.readSync(fd, headerBuf, 0, 16, 0);
+    if (bytesRead < 16 || headerBuf.subarray(0, 16).toString('utf8') !== SQLITE_HEADER) {
+      throw new Error(`Invalid SQLite database header at ${dbPath}`);
+    }
+  } finally {
+    if (fd !== null) {
+      try { fs.closeSync(fd); } catch { /* ignore */ }
     }
   }
-}, 5000).unref();
-
-// Wrap db operations to auto-mark dirty
-function wrapStmt(stmt) {
-  let freed = false;
-  return {
-    run(...args) {
-      stmt.bind(args);
-      stmt.step();
-      const info = { changes: db.getRowsModified(), lastInsertRowid: null };
-      stmt.reset();
-      markDirty();
-      return info;
-    },
-    get(...args) {
-      stmt.bind(args);
-      const hasRow = stmt.step();
-      let row = null;
-      if (hasRow) {
-        row = stmt.getAsObject();
-      }
-      stmt.reset();
-      return row;
-    },
-    all(...args) {
-      stmt.bind(args);
-      const rows = [];
-      while (stmt.step()) {
-        rows.push(stmt.getAsObject());
-      }
-      stmt.reset();
-      return rows;
-    },
-    // Release the underlying sql.js statement; call once done with a
-    // one-shot statement so it does not leak.
-    free() {
-      if (!freed) {
-        freed = true;
-        stmt.free();
-      }
-    },
-  };
 }
 
-function prepare(sql) {
-  const rawStmt = db.prepare(sql);
-  return wrapStmt(rawStmt);
-}
-
-function exec(sql) {
-  db.run(sql);
-  markDirty();
+function safeAlter(sql) {
+  try {
+    db.exec(sql);
+    markDirty();
+  } catch {
+    // Column already exists
+  }
 }
 
 async function init() {
-  const SQL = await initSqlJs();
+  if (db) close();
 
-  // Try loading existing DB. Only a missing file (ENOENT) creates a fresh
-  // database; any other read error (unreadable file, directory, permissions)
-  // must propagate — never silently replace an existing unreadable DB.
-  let buffer = null;
-  try {
-    buffer = fs.readFileSync(DB_PATH);
-  } catch (e) {
-    if (e.code !== 'ENOENT') {
-      throw new Error(`Failed to read existing database at ${DB_PATH}: ${e.message}`);
-    }
-    // No existing DB, will create new
-  }
+  validateExistingDbFile(DB_PATH);
 
-  if (buffer) {
-    // May throw or produce errors on first statement if the file is not a
-    // valid SQLite database — that propagates rather than replacing the file.
-    db = new SQL.Database(buffer);
-  } else {
-    db = new SQL.Database();
-  }
+  db = new DatabaseSync(DB_PATH);
+  // Immediately verify B-tree readability before changing journal mode or schema.
+  db.prepare('SELECT count(*) AS c FROM sqlite_master').get();
 
-  // Create tables
-  db.run(SCHEMA);
+  // Explicitly disable foreign_keys (Node 26 node:sqlite defaults it ON, unlike
+  // sql.js): cleanup paths manually detach/delete rows and tests assert 0.
+  const busyTimeoutMs = Math.max(50, parseInt(process.env.DB_BUSY_TIMEOUT_MS || '1000', 10) || 1000);
+  db.exec(`
+    PRAGMA foreign_keys = OFF;
+    PRAGMA journal_mode = WAL;
+    PRAGMA synchronous = NORMAL;
+    PRAGMA wal_autocheckpoint = 250;
+    PRAGMA busy_timeout = ${busyTimeoutMs};
+    PRAGMA cache_size = -64000;
+    PRAGMA temp_store = MEMORY;
+  `);
 
-  // Migration: add admin_token if missing
-  try {
-    db.run('ALTER TABLE groups ADD COLUMN admin_token TEXT');
-  } catch (e) {
-    // Column already exists
-  }
+  db.exec(SCHEMA);
 
-  // Migration: add date_range_start, date_range_end, nights_data columns for nights split
-  try {
-    db.run('ALTER TABLE expenses ADD COLUMN date_range_start TEXT');
-  } catch (e) { /* Column already exists */ }
-  try {
-    db.run('ALTER TABLE expenses ADD COLUMN date_range_end TEXT');
-  } catch (e) { /* Column already exists */ }
-  try {
-    db.run('ALTER TABLE expenses ADD COLUMN nights_data TEXT');
-  } catch (e) { /* Column already exists */ }
+  // Legacy ALTER TABLE migrations (idempotent)
+  safeAlter('ALTER TABLE groups ADD COLUMN admin_token TEXT');
+  safeAlter('ALTER TABLE expenses ADD COLUMN date_range_start TEXT');
+  safeAlter('ALTER TABLE expenses ADD COLUMN date_range_end TEXT');
+  safeAlter('ALTER TABLE expenses ADD COLUMN nights_data TEXT');
+  safeAlter('ALTER TABLE expenses ADD COLUMN category TEXT');
+  safeAlter('ALTER TABLE expenses ADD COLUMN notes TEXT');
+  safeAlter('ALTER TABLE expenses ADD COLUMN payers_data TEXT');
+  safeAlter('ALTER TABLE expenses ADD COLUMN shares_data TEXT');
+  safeAlter('ALTER TABLE expenses ADD COLUMN itemized_data TEXT');
+  safeAlter('ALTER TABLE expenses ADD COLUMN subgroup_data TEXT');
+  safeAlter('ALTER TABLE expenses ADD COLUMN currency TEXT');
+  safeAlter('ALTER TABLE expenses ADD COLUMN original_amount REAL');
+  safeAlter('ALTER TABLE expenses ADD COLUMN exchange_rate REAL');
+  safeAlter('ALTER TABLE settlements ADD COLUMN settled_currency TEXT');
+  safeAlter('ALTER TABLE settlements ADD COLUMN settled_amount REAL');
+  safeAlter('ALTER TABLE settlements ADD COLUMN exchange_rate REAL');
+  safeAlter('ALTER TABLE members ADD COLUMN venmo_link TEXT');
+  safeAlter('ALTER TABLE members ADD COLUMN zelle_handle TEXT');
 
-  // Migration: add category and notes columns
+  // Legacy cleanup: clear deprecated items_data column if present
   try {
-    db.run('ALTER TABLE expenses ADD COLUMN category TEXT');
-  } catch (e) { /* Column already exists */ }
-  try {
-    db.run('ALTER TABLE expenses ADD COLUMN notes TEXT');
-  } catch (e) { /* Column already exists */ }
+    db.exec('UPDATE expenses SET items_data = NULL WHERE items_data IS NOT NULL');
+  } catch { /* Column may not exist */ }
 
-  // Migration: add payers_data column for multi-payer splits
-  try {
-    db.run('ALTER TABLE expenses ADD COLUMN payers_data TEXT');
-  } catch (e) { /* Column already exists */ }
-
-  // Migration: add shares_data column to store raw share counts
-  try {
-    db.run('ALTER TABLE expenses ADD COLUMN shares_data TEXT');
-  } catch (e) { /* Column already exists */ }
-
-  // Migration: add itemized_data and subgroup_data columns
-  try {
-    db.run('ALTER TABLE expenses ADD COLUMN itemized_data TEXT');
-  } catch (e) { /* Column already exists */ }
-  try {
-    db.run('ALTER TABLE expenses ADD COLUMN subgroup_data TEXT');
-  } catch (e) { /* Column already exists */ }
-  try {
-    db.run('ALTER TABLE expenses ADD COLUMN currency TEXT');
-  } catch (e) { /* Column already exists */ }
-  try {
-    db.run('ALTER TABLE expenses ADD COLUMN original_amount REAL');
-  } catch (e) { /* Column already exists */ }
-  try {
-    db.run('ALTER TABLE expenses ADD COLUMN exchange_rate REAL');
-  } catch (e) { /* Column already exists */ }
-  try {
-    db.run('ALTER TABLE settlements ADD COLUMN settled_currency TEXT');
-  } catch (e) { /* Column already exists */ }
-  try {
-    db.run('ALTER TABLE settlements ADD COLUMN settled_amount REAL');
-  } catch (e) { /* Column already exists */ }
-  try {
-    db.run('ALTER TABLE settlements ADD COLUMN exchange_rate REAL');
-  } catch (e) { /* Column already exists */ }
-
-  // Migration: add profile columns to members for payment methods
-  try {
-    db.run('ALTER TABLE members ADD COLUMN venmo_link TEXT');
-  } catch (e) { /* Column already exists */ }
-  try {
-    db.run('ALTER TABLE members ADD COLUMN zelle_handle TEXT');
-  } catch (e) { /* Column already exists */ }
-
-  // Migration: drop items_data column (SQLite can't DROP COLUMN, so we null it out)
-  try {
-    db.run("UPDATE expenses SET items_data = NULL WHERE items_data IS NOT NULL");
-  } catch (e) { /* Table may not have column yet */ }
-
-  // Migration: notes author survival + revision. The old schema declared
-  // author_member_id NOT NULL, so removing a member either hid their notes
-  // (inner join) or was blocked. Rebuild the table with a nullable
-  // author_member_id, an author_name snapshot (carrying each author's live
-  // name), and a revision counter. Reads fall back: live member name >
-  // notes.author_name snapshot > 'Former member'.
+  // Migration: notes author survival + revision
   {
-    const stmt = db.prepare('PRAGMA table_info(notes)');
-    const cols = new Set();
-    while (stmt.step()) cols.add(stmt.getAsObject().name);
-    stmt.free();
+    const cols = new Set(db.prepare('PRAGMA table_info(notes)').all().map(c => c.name));
     if (!cols.has('author_name')) {
-      db.run(`CREATE TABLE notes_new (
-        id TEXT PRIMARY KEY,
-        group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
-        author_member_id TEXT REFERENCES members(id),
-        author_name TEXT,
-        title TEXT,
-        body TEXT NOT NULL,
-        pinned INTEGER NOT NULL DEFAULT 0,
-        created_at TEXT NOT NULL DEFAULT (datetime('now')),
-        updated_at TEXT,
-        revision INTEGER NOT NULL DEFAULT 1
-      )`);
-      db.run(`INSERT INTO notes_new (id, group_id, author_member_id, author_name, title, body, pinned, created_at, updated_at, revision)
-        SELECT n.id, n.group_id, n.author_member_id, m.name, n.title, n.body, n.pinned, n.created_at, n.updated_at, 1
-        FROM notes n LEFT JOIN members m ON n.author_member_id = m.id`);
-      db.run('DROP TABLE notes');
-      db.run('ALTER TABLE notes_new RENAME TO notes');
-      db.run('CREATE INDEX IF NOT EXISTS idx_notes_group ON notes(group_id)');
+      transaction(() => {
+        db.exec(`CREATE TABLE notes_new (
+          id TEXT PRIMARY KEY,
+          group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+          author_member_id TEXT REFERENCES members(id),
+          author_name TEXT,
+          title TEXT,
+          body TEXT NOT NULL,
+          pinned INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          updated_at TEXT,
+          revision INTEGER NOT NULL DEFAULT 1
+        )`);
+        db.exec(`INSERT INTO notes_new (id, group_id, author_member_id, author_name, title, body, pinned, created_at, updated_at, revision)
+          SELECT n.id, n.group_id, n.author_member_id, m.name, n.title, n.body, n.pinned, n.created_at, n.updated_at, 1
+          FROM notes n LEFT JOIN members m ON n.author_member_id = m.id`);
+        db.exec('DROP TABLE notes');
+        db.exec('ALTER TABLE notes_new RENAME TO notes');
+        db.exec('CREATE INDEX IF NOT EXISTS idx_notes_group ON notes(group_id)');
+      });
       markDirty();
     }
   }
 
-  // Migration: Releases 1-3 group utilities — stay singleton, one travel
-  // plan per member, shared lists and list items. Idempotent CREATE TABLE IF
-  // NOT EXISTS blocks (new installs and old databases both converge).
-  db.run(`
+  // Migration: Releases 1-3 group utilities
+  db.exec(`
     CREATE TABLE IF NOT EXISTS stay (
       id TEXT PRIMARY KEY,
       group_id TEXT NOT NULL UNIQUE REFERENCES groups(id) ON DELETE CASCADE,
@@ -450,7 +492,7 @@ async function init() {
     CREATE INDEX IF NOT EXISTS idx_list_items_assignee ON list_items(assignee_id);
   `);
 
-  // Migration: Group access & auto-archive columns
+  // Migration: Group access, retention, language & currency columns
   const groupCols = [
     ['invite_token', 'TEXT'],
     ['invite_enabled', 'INTEGER NOT NULL DEFAULT 1'],
@@ -464,37 +506,37 @@ async function init() {
     ['archived_at', 'TEXT'],
   ];
   for (const [col, def] of groupCols) {
-    try {
-      db.run(`ALTER TABLE groups ADD COLUMN ${col} ${def}`);
-      markDirty();
-    } catch (e) { /* Column already exists */ }
+    safeAlter(`ALTER TABLE groups ADD COLUMN ${col} ${def}`);
   }
 
-  // Backfill invite_token, last_activity_at, retention_mode, default_lang, base_currency, and currency_mode on existing rows
+  // Backfill invite_token, last_activity_at, retention_mode, default_lang, base_currency, and currency_mode
   {
     const nowIso = new Date().toISOString();
-    const stmt = db.prepare('SELECT id, invite_token, last_activity_at, retention_mode, default_lang, base_currency, currency_mode FROM groups WHERE invite_token IS NULL OR last_activity_at IS NULL OR retention_mode IS NULL OR default_lang IS NULL OR base_currency IS NULL OR currency_mode IS NULL');
-    const toBackfill = [];
-    while (stmt.step()) toBackfill.push(stmt.getAsObject());
-    stmt.free();
-    for (const row of toBackfill) {
-      const nextToken = row.invite_token || crypto.randomBytes(16).toString('base64url');
-      const nextActivity = row.last_activity_at || nowIso;
-      const nextRetention = row.retention_mode || 'auto_archive';
-      const nextLang = row.default_lang || 'en';
-      const nextCurrency = row.base_currency || 'USD';
-      const nextCurrencyMode = row.currency_mode === 'variable' ? 'variable' : 'fixed';
-      const u = db.prepare('UPDATE groups SET invite_token = ?, last_activity_at = ?, retention_mode = ?, default_lang = ?, base_currency = ?, currency_mode = ? WHERE id = ?');
-      u.bind([nextToken, nextActivity, nextRetention, nextLang, nextCurrency, nextCurrencyMode, row.id]);
-      u.step();
-      u.free();
+    const toBackfill = db.prepare(
+      'SELECT id, invite_token, last_activity_at, retention_mode, default_lang, base_currency, currency_mode FROM groups WHERE invite_token IS NULL OR last_activity_at IS NULL OR retention_mode IS NULL OR default_lang IS NULL OR base_currency IS NULL OR currency_mode IS NULL'
+    ).all();
+    if (toBackfill.length > 0) {
+      transaction(() => {
+        const upd = db.prepare(
+          'UPDATE groups SET invite_token = ?, last_activity_at = ?, retention_mode = ?, default_lang = ?, base_currency = ?, currency_mode = ? WHERE id = ?'
+        );
+        for (const row of toBackfill) {
+          const nextToken = row.invite_token || crypto.randomBytes(16).toString('base64url');
+          const nextActivity = row.last_activity_at || nowIso;
+          const nextRetention = row.retention_mode || 'auto_archive';
+          const nextLang = row.default_lang || 'en';
+          const nextCurrency = row.base_currency || 'USD';
+          const nextCurrencyMode = row.currency_mode === 'variable' ? 'variable' : 'fixed';
+          upd.run(nextToken, nextActivity, nextRetention, nextLang, nextCurrency, nextCurrencyMode, row.id);
+        }
+      });
       markDirty();
     }
-    db.run('CREATE UNIQUE INDEX IF NOT EXISTS idx_groups_invite_token ON groups(invite_token)');
+    db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_groups_invite_token ON groups(invite_token)');
   }
 
-  // Migration: group_admins ownership table (idempotent) + backfill legacy groups to Master owner
-  db.run(`
+  // Migration: group_admins ownership table + backfill legacy groups to Master owner
+  db.exec(`
     CREATE TABLE IF NOT EXISTS group_admins (
       group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
       username TEXT NOT NULL,
@@ -507,25 +549,26 @@ async function init() {
   `);
   {
     const masterUser = (process.env.MASTER_ADMIN_USER || 'jzing').trim() || 'jzing';
-    const stmt = db.prepare(
+    const unowned = db.prepare(
       'SELECT g.id FROM groups g WHERE NOT EXISTS (SELECT 1 FROM group_admins ga WHERE ga.group_id = g.id)'
-    );
-    const unowned = [];
-    while (stmt.step()) unowned.push(stmt.getAsObject().id);
-    stmt.free();
-    for (const groupId of unowned) {
-      const ins = db.prepare(
-        "INSERT OR IGNORE INTO group_admins (group_id, username, role, added_by) VALUES (?, ?, 'owner', 'migration')"
-      );
-      ins.bind([groupId, masterUser]);
-      ins.step();
-      ins.free();
+    ).all();
+    if (unowned.length > 0) {
+      transaction(() => {
+        const ins = db.prepare(
+          "INSERT OR IGNORE INTO group_admins (group_id, username, role, added_by) VALUES (?, ?, 'owner', 'migration')"
+        );
+        for (const row of unowned) {
+          ins.run(row.id, masterUser);
+        }
+      });
       markDirty();
     }
   }
 
+  // Ensure any statements prepared during schema migrations don't linger stale.
+  stmtCache.clear();
   if (dirty) {
-    saveDb();
+    saveDb('PASSIVE');
   }
 
   ready = true;
@@ -533,4 +576,24 @@ async function init() {
   return db;
 }
 
-module.exports = { init, prepare, exec, saveDb, markDirty, isReady: () => ready, isDirty: () => dirty };
+function isBusyError(err) {
+  if (!err) return false;
+  return err.errcode === 5 || err.errcode === 6 || /database (table )?is locked/i.test(String(err.message || ''));
+}
+
+module.exports = {
+  init,
+  prepare,
+  exec,
+  runOnce,
+  getOnce,
+  allOnce,
+  transaction,
+  saveDb,
+  backupTo,
+  close,
+  isBusyError,
+  markDirty,
+  isReady: () => ready,
+  isDirty: () => dirty,
+};

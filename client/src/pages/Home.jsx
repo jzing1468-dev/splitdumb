@@ -20,20 +20,27 @@ function Home() {
 
   useEffect(() => {
     const saved = JSON.parse(localStorage.getItem('splitdumb_groups') || '[]').slice(0, 6);
-    if (saved.length === 0) { setRecent([]); return; }
-    // Validate each recent group still exists and is accessible on the server
-    Promise.all(saved.map(g =>
-      api.getGroup(g.code)
-        .then(data => ({ code: g.code, name: data.name, valid: true }))
-        .catch((err) => {
-          if (err.status === 401 || err.status === 404) {
+    if (saved.length === 0) return;
+    let cancelled = false;
+    api.getGroupsSummary(saved.map(g => g.code))
+      .then((res) => {
+        if (cancelled) return;
+        const map = res?.results || {};
+        const valid = [];
+        for (const g of saved) {
+          const r = map[g.code];
+          if (r?.status === 200) {
+            valid.push({ code: g.code, name: r.name });
+          } else if (r?.status === 401 || r?.status === 404) {
             removeRecentGroup(g.code);
           }
-          return { code: g.code, valid: false };
-        })
-    )).then(results => {
-      setRecent(results.filter(r => r.valid));
-    });
+        }
+        setRecent(valid);
+      })
+      .catch(() => {
+        if (!cancelled) setRecent([]);
+      });
+    return () => { cancelled = true; };
   }, []);
 
   useEffect(() => {

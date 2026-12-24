@@ -1,10 +1,11 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const zlib = require('zlib');
 
 // Lightweight reverse proxy for SplitDumb
-// Serves static SPA files under /splitdumb/
-// Proxies /splitdumb/api/ → backend on 3001
+// Serves static SPA files under /splitdumb/ (cached async + gzip + ETag)
+// Proxies /splitdumb/api/ → backend on 3001 (keep-alive agent)
 
 const PORT = parseInt(process.env.PORT, 10) || 7780;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -13,6 +14,9 @@ const BASE_PATH = '/splitdumb';
 const STATIC_DIR = path.resolve(__dirname, 'client', 'dist');
 const MAX_JSON_BODY_BYTES = 1 * 1024 * 1024;       // 1 MB cap for non-multipart API bodies
 const MAX_MULTIPART_BODY_BYTES = 12 * 1024 * 1024; // 12 MB cap (10 MB file + multipart overhead)
+const MAX_STATIC_CACHE_ENTRIES = 200;
+const GZIP_MIN_BYTES = 256;
+const COMPRESSIBLE_EXTS = new Set(['.html', '.js', '.css', '.json', '.svg']);
 
 const mimeTypes = {
   '.html': 'text/html; charset=utf-8',
@@ -50,11 +54,70 @@ function isInsideDir(baseDir, candidate) {
   return resolved === baseDir || resolved.startsWith(baseDir + path.sep);
 }
 
+function acceptsGzip(req) {
+  return /\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''));
+}
+
 function createProxyServer(opts = {}) {
   const backendPort = opts.backendPort || BACKEND_PORT;
   const staticDir = path.resolve(opts.staticDir || STATIC_DIR);
+  const assetsPrefix = path.join(staticDir, 'assets') + path.sep;
+  const backendAgent = new http.Agent({ keepAlive: true, maxSockets: 128 });
+  const staticCache = new Map();
 
-  return http.createServer((req, res) => {
+  async function loadStaticEntry(filePath) {
+    let resolved = filePath;
+    let st;
+    try {
+      st = await fs.promises.stat(resolved);
+      if (!st.isFile()) {
+        resolved = path.join(staticDir, 'index.html');
+        st = await fs.promises.stat(resolved);
+      }
+    } catch {
+      resolved = path.join(staticDir, 'index.html');
+      st = await fs.promises.stat(resolved);
+    }
+
+    const cached = staticCache.get(resolved);
+    if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+      return { resolved, entry: cached };
+    }
+
+    const content = await fs.promises.readFile(resolved);
+    const ext = path.extname(resolved).toLowerCase();
+    const contentType = mimeTypes[ext] || 'application/octet-stream';
+    const gzip = (COMPRESSIBLE_EXTS.has(ext) && content.length >= GZIP_MIN_BYTES)
+      ? zlib.gzipSync(content, { level: 6 })
+      : null;
+    const etag = `W/"${st.size.toString(16)}-${Math.floor(st.mtimeMs).toString(16)}"`;
+    const isImmutableAsset = resolved.startsWith(assetsPrefix);
+    const cacheControl = ext === '.html'
+      ? 'no-cache'
+      : isImmutableAsset
+        ? 'public, max-age=31536000, immutable'
+        : 'public, max-age=3600';
+
+    const entry = {
+      mtimeMs: st.mtimeMs,
+      size: st.size,
+      ext,
+      contentType,
+      content,
+      gzip,
+      etag,
+      cacheControl,
+    };
+
+    if (staticCache.size >= MAX_STATIC_CACHE_ENTRIES && !staticCache.has(resolved)) {
+      const oldestKey = staticCache.keys().next().value;
+      if (oldestKey !== undefined) staticCache.delete(oldestKey);
+    }
+    staticCache.set(resolved, entry);
+    return { resolved, entry };
+  }
+
+  const server = http.createServer((req, res) => {
     let url;
     try {
       url = new URL(req.url, `http://127.0.0.1:${PORT}`);
@@ -92,14 +155,23 @@ function createProxyServer(opts = {}) {
           path: targetPath + url.search,
           method: req.method,
           headers: forwardHeaders,
+          agent: backendAgent,
         },
         (proxyRes) => {
-          // Forward backend headers, enforce no-cache + baseline security headers
-          // while preserving stricter backend CSP (e.g. attachment sandbox CSP).
+          // Forward backend headers with baseline security headers. Preserve
+          // immutable cache-control on binary attachments; default all other
+          // API responses to no-store.
           const headers = { ...BASE_SECURITY_HEADERS, ...proxyRes.headers };
-          headers['cache-control'] = 'no-store, no-cache, must-revalidate, proxy-revalidate';
-          headers['pragma'] = 'no-cache';
-          headers['expires'] = '0';
+          const upstreamCc = String(proxyRes.headers['cache-control'] || '');
+          if (upstreamCc.includes('immutable')) {
+            headers['cache-control'] = upstreamCc;
+            delete headers['pragma'];
+            delete headers['expires'];
+          } else {
+            headers['cache-control'] = 'no-store, no-cache, must-revalidate, proxy-revalidate';
+            headers['pragma'] = 'no-cache';
+            headers['expires'] = '0';
+          }
           res.writeHead(proxyRes.statusCode, headers);
           proxyRes.pipe(res);
         }
@@ -177,35 +249,49 @@ function createProxyServer(opts = {}) {
       return;
     }
 
-    // SPA fallback: if file doesn't exist or is a directory, serve index.html
-    try {
-      if (!fs.statSync(filePath).isFile()) {
-        filePath = path.join(staticDir, 'index.html');
-      }
-    } catch {
-      filePath = path.join(staticDir, 'index.html');
-    }
-
-    const ext = path.extname(filePath).toLowerCase();
-    const contentType = mimeTypes[ext] || 'application/octet-stream';
-
-    try {
-      const content = fs.readFileSync(filePath);
-      const headers = {
-        ...BASE_SECURITY_HEADERS,
-        'content-type': contentType,
-        'cache-control': ext === '.html' ? 'no-cache' : 'public, max-age=3600',
-      };
-      if (ext === '.html') {
-        headers['content-security-policy'] = APP_CSP;
-      }
-      res.writeHead(200, headers);
-      res.end(content);
-    } catch {
-      res.writeHead(404, { ...BASE_SECURITY_HEADERS, 'content-type': 'text/plain' });
-      res.end('Not found');
-    }
+    loadStaticEntry(filePath)
+      .then(({ entry }) => {
+        const headers = {
+          ...BASE_SECURITY_HEADERS,
+          'content-type': entry.contentType,
+          'cache-control': entry.cacheControl,
+          etag: entry.etag,
+        };
+        if (entry.ext === '.html') {
+          headers['content-security-policy'] = APP_CSP;
+        }
+        if (entry.gzip) {
+          headers['vary'] = 'Accept-Encoding';
+        }
+        if (req.headers['if-none-match'] === entry.etag) {
+          res.writeHead(304, headers);
+          res.end();
+          return;
+        }
+        if (entry.gzip && acceptsGzip(req)) {
+          headers['content-encoding'] = 'gzip';
+          headers['content-length'] = entry.gzip.length;
+          res.writeHead(200, headers);
+          res.end(req.method === 'HEAD' ? undefined : entry.gzip);
+          return;
+        }
+        headers['content-length'] = entry.content.length;
+        res.writeHead(200, headers);
+        res.end(req.method === 'HEAD' ? undefined : entry.content);
+      })
+      .catch(() => {
+        if (!res.headersSent) {
+          res.writeHead(404, { ...BASE_SECURITY_HEADERS, 'content-type': 'text/plain' });
+          res.end('Not found');
+        }
+      });
   });
+
+  server.on('close', () => {
+    backendAgent.destroy();
+  });
+
+  return server;
 }
 
 module.exports = { createProxyServer };

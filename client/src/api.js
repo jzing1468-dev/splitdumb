@@ -9,14 +9,30 @@ export function removeRecentGroup(code) {
 
 export const AUTH_SERVICE = import.meta.env.VITE_AUTH_SERVICE || 'https://auth.johnzhong.win';
 
+const ME_TTL_MS = 30_000;
+const ME_UNAUTH_TTL_MS = 15_000;
+let meInFlight = null;
+let meCache = null; // { ok: true, value } | { ok: false, error }
+let meCachedAt = 0;
+let meEpoch = 0;
+
+export function invalidateMeCache() {
+  meEpoch += 1;
+  meInFlight = null;
+  meCache = null;
+  meCachedAt = 0;
+}
+
 /** Clear session-related client state (not recent groups). */
 export function clearAuthState() {
+  invalidateMeCache();
   localStorage.removeItem('splitdumb_actors');
   // Keep splitdumb_groups — those are local navigation history, not auth state
 }
 
 /** POST to the auth service logout endpoint. */
 export function authLogout() {
+  invalidateMeCache();
   return fetch(`${API_BASE}/auth/logout`, { credentials: 'include', method: 'POST' });
 }
 
@@ -36,6 +52,85 @@ export function clearSelectedMember(groupCode) {
   const map = JSON.parse(localStorage.getItem('splitdumb_actors') || '{}');
   delete map[groupCode];
   localStorage.setItem('splitdumb_actors', JSON.stringify(map));
+}
+
+const COMPRESSIBLE_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const COMPRESS_MIN_BYTES = 250 * 1024;
+const COMPRESS_MAX_SHORT_DIM = 1440;
+const COMPRESS_MAX_LONG_DIM = 8192;
+const COMPRESS_MAX_AREA = 12_000_000;
+const COMPRESS_MIN_READABLE_SHORT_DIM = 720;
+
+// Downscale large camera photos client-side while preserving width on tall
+// stitched receipt screenshots (leaving PDFs, GIFs, small files, and extreme
+// ultra-tall strips untouched).
+export async function compressImageForUpload(file) {
+  if (
+    !file ||
+    typeof window === 'undefined' ||
+    typeof document === 'undefined' ||
+    typeof createImageBitmap !== 'function' ||
+    !COMPRESSIBLE_IMAGE_TYPES.has(file.type) ||
+    file.size <= COMPRESS_MIN_BYTES
+  ) {
+    return file;
+  }
+  let bitmap = null;
+  let canvas = null;
+  try {
+    bitmap = await createImageBitmap(file);
+    const { width, height } = bitmap;
+    const shortSide = Math.min(width, height);
+    const longSide = Math.max(width, height);
+    const scale = Math.min(
+      1,
+      COMPRESS_MAX_SHORT_DIM / shortSide,
+      COMPRESS_MAX_LONG_DIM / longSide,
+      Math.sqrt(COMPRESS_MAX_AREA / (width * height))
+    );
+    const targetW = Math.max(1, Math.round(width * scale));
+    const targetH = Math.max(1, Math.round(height * scale));
+    // Ultra-tall strip where fitting 8192px long side would crush width below 720px:
+    // upload original file directly rather than making receipt text unreadable.
+    if (shortSide >= COMPRESS_MIN_READABLE_SHORT_DIM && Math.min(targetW, targetH) < COMPRESS_MIN_READABLE_SHORT_DIM) {
+      return file;
+    }
+    canvas = document.createElement('canvas');
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return file;
+    ctx.drawImage(bitmap, 0, 0, targetW, targetH);
+    bitmap.close();
+    bitmap = null;
+
+    const toBlob = (mime, quality) =>
+      new Promise(resolve => canvas.toBlob(resolve, mime, quality));
+
+    let blob = await toBlob('image/webp', 0.82);
+    if (!blob || blob.type !== 'image/webp') {
+      blob = await toBlob('image/jpeg', 0.85);
+    }
+    if (!blob || blob.size === 0 || blob.size >= file.size) {
+      return file;
+    }
+    const ext = blob.type === 'image/webp' ? '.webp' : '.jpg';
+    const stem = String(file.name || 'receipt').replace(/\.[^.]+$/, '') || 'receipt';
+    return new File([blob], `${stem}${ext}`, {
+      type: blob.type,
+      lastModified: file.lastModified || Date.now(),
+    });
+  } catch {
+    return file;
+  } finally {
+    if (bitmap) {
+      try { bitmap.close(); } catch { /* ignore */ }
+    }
+    if (canvas) {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
+  }
 }
 
 async function request(url, options = {}) {
@@ -79,7 +174,44 @@ async function memberRequest(groupCode, url, options = {}) {
 }
 
 export const api = {
-  me: () => request('/auth/me'),
+  me: ({ force = false } = {}) => {
+    const now = Date.now();
+    if (force) {
+      meEpoch += 1;
+      meInFlight = null;
+      meCache = null;
+      meCachedAt = 0;
+    } else if (meCache !== null) {
+      const ttl = meCache.ok ? ME_TTL_MS : ME_UNAUTH_TTL_MS;
+      if (now - meCachedAt < ttl) {
+        return meCache.ok ? Promise.resolve(meCache.value) : Promise.reject(meCache.error);
+      }
+    }
+    if (!force && meInFlight) return meInFlight;
+    const reqEpoch = meEpoch;
+    const p = request('/auth/me').then(
+      (value) => {
+        if (reqEpoch === meEpoch) {
+          meCache = { ok: true, value };
+          meCachedAt = Date.now();
+        }
+        return value;
+      },
+      (error) => {
+        if (reqEpoch === meEpoch) {
+          meCache = { ok: false, error };
+          meCachedAt = Date.now();
+        }
+        throw error;
+      }
+    ).finally(() => {
+      if (meInFlight === p) meInFlight = null;
+    });
+    meInFlight = p;
+    return p;
+  },
+
+  getGroupsSummary: (codes) => request(`/groups-summary?codes=${encodeURIComponent(codes.join(','))}`),
 
   createGroup: (name, opts = {}) => request('/groups', { method: 'POST', body: JSON.stringify({ name, ...opts }) }),
   getGroup: (code) => request(`/groups/${code}`),
@@ -137,11 +269,12 @@ export const api = {
   // Attachment APIs
   getAttachments: (code, expenseId) => request(`/groups/${code}/expenses/${expenseId}/attachments`),
   uploadAttachment: async (code, expenseId, file) => {
+    const readyFile = await compressImageForUpload(file);
     const actor = getSelectedMember(code);
     const headers = {};
     if (actor && actor.id) headers['X-Member-Id'] = actor.id;
     const formData = new FormData();
-    formData.append('receipt', file);
+    formData.append('receipt', readyFile);
     const res = await fetch(`${API_BASE}/groups/${code}/expenses/${expenseId}/attachments`, {
       method: 'POST',
       headers,
@@ -156,11 +289,12 @@ export const api = {
 
   // Settlement evidence attachment APIs
   uploadSettlementAttachment: async (code, settlementId, file) => {
+    const readyFile = await compressImageForUpload(file);
     const actor = getSelectedMember(code);
     const headers = {};
     if (actor && actor.id) headers['X-Member-Id'] = actor.id;
     const formData = new FormData();
-    formData.append('evidence', file);
+    formData.append('evidence', readyFile);
     const res = await fetch(`${API_BASE}/groups/${code}/settlements/${settlementId}/attachments`, {
       method: 'POST',
       headers,

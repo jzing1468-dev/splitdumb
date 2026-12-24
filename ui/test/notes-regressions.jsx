@@ -1,6 +1,7 @@
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import NotesSheet from '../src/NotesSheet';
+import { I18nProvider } from '../src/i18n';
 
 // Actual shared components, real DOM events, fake in-memory adapters only.
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -12,7 +13,7 @@ let props;
 const assert = (ok, message) => { if (!ok) throw new Error(message); };
 const render = async (patch = {}) => {
   props = { ...props, ...patch };
-  await act(async () => { root.render(<NotesSheet {...props} />); });
+  await act(async () => { root.render(<I18nProvider initialLang="en"><NotesSheet {...props} /></I18nProvider>); });
 };
 const button = (text) => [...host.querySelectorAll('button')].find(b => b.textContent.trim() === text || b.getAttribute('aria-label') === text || b.querySelector('.ns-row-title')?.textContent === text);
 const click = async (text) => {
@@ -59,7 +60,7 @@ await test('dirty comparison uses original content, not refetched content', asyn
 await test('same-tick Ctrl/Cmd+S sends one create', async () => {
   const pending = deferred(); let calls = 0;
   await render({ notes: [], adapter: { addNote: () => { calls++; return pending.promise; } } });
-  await click('＋ New note'); await input('#ns-editor-body', 'New body');
+  await click('+ New note'); await input('#ns-editor-body', 'New body');
   const el = host.querySelector('#ns-editor-body');
   await act(async () => {
     el.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true }));
@@ -102,11 +103,11 @@ await test('clean editor ignores remote changes for dirty detection and reopens 
   assert(host.querySelector('#ns-editor-body').value === 'Remote', 'Clean canceled draft shadowed latest note');
 });
 await test('discard-close reopens a usable index instead of blank editor', async () => {
-  await render({ onClose: () => { props = { ...props, open: false }; root.render(<NotesSheet {...props} />); } });
-  await click('＋ New note'); await input('#ns-editor-body', 'Discard me');
+  await render({ onClose: () => { props = { ...props, open: false }; root.render(<I18nProvider initialLang="en"><NotesSheet {...props} /></I18nProvider>); } });
+  await click('+ New note'); await input('#ns-editor-body', 'Discard me');
   await click('Close notes'); await click('Discard'); await render({ open: true });
   assert(host.querySelector('.ns-index'), 'Reopened without index');
-  await click('＋ New note');
+  await click('+ New note');
   assert(host.querySelector('#ns-editor-body').value === '', 'Discarded text returned');
 });
 await test('acknowledged edit overlay does not resurrect a remotely deleted note', async () => {
@@ -121,7 +122,7 @@ await test('acknowledged edit overlay does not resurrect a remotely deleted note
 await test('acknowledged creation overlay also retires', async () => {
   const saved = { ...note, id: 'created', body: 'Created' };
   await render({ notes: [], adapter: { addNote: async () => saved } });
-  await click('＋ New note'); await input('#ns-editor-body', 'Created'); await click('Save note');
+  await click('+ New note'); await input('#ns-editor-body', 'Created'); await click('Save note');
   await render({ notes: [saved] }); await render({ notes: [] });
   assert(host.textContent.includes('no longer available'), 'Created overlay resurrected deleted record');
 });
@@ -141,7 +142,7 @@ await test('linkification excludes sentence punctuation and unmatched wrappers, 
 await test('create then delete keeps its tombstone through a delayed creation refresh', async () => {
   const created = { ...note, id: 'created', body: 'Created' };
   await render({ notes: [], adapter: { addNote: async () => created, deleteNote: async () => ({ ok: true }) } });
-  await click('＋ New note'); await input('#ns-editor-body', 'Created'); await click('Save note');
+  await click('+ New note'); await input('#ns-editor-body', 'Created'); await click('Save note');
   await click('🗑 Delete');
   await act(async () => { host.querySelector('.modal .btn-danger').click(); });
   assert(host.textContent.includes('No notes yet'), 'Delete did not hide note');

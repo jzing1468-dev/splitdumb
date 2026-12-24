@@ -105,6 +105,7 @@ test('upload, list, view inline file, and delete attachment', async () => {
   assert.equal(fileRes.status, 200);
   assert.match(fileRes.headers.get('content-type') || '', /image\/png/);
   assert.match(fileRes.headers.get('content-disposition') || '', /^inline; filename="receipt-test\.png"$/);
+  assert.equal(fileRes.headers.get('cache-control'), 'private, max-age=31536000, immutable');
   const bodyBuf = Buffer.from(await fileRes.arrayBuffer());
   assert.deepEqual(bodyBuf, pngBytes);
 

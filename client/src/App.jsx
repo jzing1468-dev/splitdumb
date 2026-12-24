@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { BrowserRouter, Routes, Route, Link, useLocation } from 'react-router-dom';
 import Home from './pages/Home';
 import Group from './pages/Group';
@@ -20,6 +20,8 @@ function Layout() {
     catch { return 'light'; }
   });
   const location = useLocation();
+  const prevPathRef = useRef(null);
+  const lastFocusCheckRef = useRef(0);
   const isGroupRoute = location.pathname.startsWith('/splitdumb/group/');
 
   useEffect(() => {
@@ -38,21 +40,55 @@ function Layout() {
   }, [location.pathname]);
 
   useEffect(() => {
+    const prevPath = prevPathRef.current;
+    prevPathRef.current = location.pathname;
+    if (location.pathname === '/splitdumb/logout') {
+      queueMicrotask(() => {
+        setLoggedIn(false);
+        setCanAccessAdmin(false);
+        setAuthChecked(true);
+      });
+      return;
+    }
     let cancelled = false;
-    api.me().then(user => {
+    const forceRefresh =
+      location.pathname === '/splitdumb/login' ||
+      prevPath === '/splitdumb/login' ||
+      prevPath === '/splitdumb/logout';
+    api.me({ force: forceRefresh }).then(user => {
       if (!cancelled) {
         setLoggedIn(!!user?.role);
         setCanAccessAdmin(user?.role === 'admin' || user?.role === 'group_admin');
+        lastFocusCheckRef.current = Date.now();
       }
     }).catch(() => {
       if (!cancelled) {
         setLoggedIn(false);
         setCanAccessAdmin(false);
+        lastFocusCheckRef.current = Date.now();
       }
     }).finally(() => {
       if (!cancelled) setAuthChecked(true);
     });
     return () => { cancelled = true; };
+  }, [location.pathname]);
+
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (location.pathname === '/splitdumb/logout') return;
+      if (Date.now() - lastFocusCheckRef.current < 5_000) return;
+      lastFocusCheckRef.current = Date.now();
+      api.me({ force: true }).then(user => {
+        setLoggedIn(!!user?.role);
+        setCanAccessAdmin(user?.role === 'admin' || user?.role === 'group_admin');
+      }).catch(() => {
+        setLoggedIn(false);
+        setCanAccessAdmin(false);
+      });
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
   }, [location.pathname]);
 
   const loginUrl = `${AUTH_SERVICE}/login?from=${encodeURIComponent(window.location.origin + '/splitdumb/admin')}`;

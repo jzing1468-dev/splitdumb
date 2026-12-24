@@ -8,7 +8,8 @@
     "test:ui": "node ui/test/run-browser-regressions.mjs",
     "build:dev": "npm --prefix client run build:dev",
     "build:prod": "npm --prefix client run build",
-    "migrate:dry-run": "node scripts/dry-run-migration.cjs"
+    "migrate:dry-run": "node scripts/dry-run-migration.cjs",
+    "backup:db": "node scripts/backup-db.cjs"
   },
   "keywords": [],
   "author": "",

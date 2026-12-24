@@ -3,6 +3,7 @@ import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import Group from '../../client/src/pages/Group';
+import { I18nProvider } from '../src/i18n';
 import '../src/styles.css';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -12,8 +13,8 @@ const results = [];
 const assert = (ok, message) => { if (!ok) throw new Error(message); };
 const member = { id: 'alice', name: 'Alice', color: '#dd6600' };
 const originalNote = { id: 'note', title: 'Booking', body: 'Original', revision: 1, pinned: false };
-const groupOf = note => ({ code: 'RACE01', name: 'Refresh test', members: [member], expenses: [], settlements: [], notes: [note], balances: {}, simplifiedDebts: [] });
-const infoOf = title => ({ stay: title ? { id: 'stay', title, revision: 1 } : null, travel_plans: [], lists: [], counts: {} });
+const groupOf = note => ({ code: 'RACE01', name: 'Refresh test', default_lang: 'en', members: [member], expenses: [], settlements: [], notes: [note], balances: {}, simplifiedDebts: [] });
+const infoOf = title => ({ stay: title ? { id: 'stay', title, revision: 1 } : null, travel_plans: [], lists: [], counts: { notes: 1, stay: title ? 1 : 0 } });
 const response = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json' } });
 const button = text => [...host.querySelectorAll('button')].find(b => b.getClientRects().length && (b.textContent.trim() === text || b.getAttribute('aria-label') === text || b.querySelector('.ns-row-title')?.textContent === text));
 const click = async text => { assert(button(text), `Missing button: ${text}`); await act(async () => { button(text).click(); }); };
@@ -44,7 +45,7 @@ async function setup() {
   localStorage.setItem('splitdumb_actors', JSON.stringify({ RACE01: member }));
   localStorage.removeItem('splitdumb_groups');
   root = createRoot(host);
-  await act(async () => { root.render(<MemoryRouter initialEntries={['/splitdumb/group/RACE01']}><Routes><Route path="/splitdumb/group/:code" element={<Group />} /></Routes></MemoryRouter>); });
+  await act(async () => { root.render(<I18nProvider initialLang="en"><MemoryRouter initialEntries={['/splitdumb/group/RACE01']}><Routes><Route path="/splitdumb/group/:code" element={<Group />} /></Routes></MemoryRouter></I18nProvider>); });
   await click('Group info'); await click('Notes'); await click('Booking');
   await click('📌 Pin');
   await click('✏️ Edit');

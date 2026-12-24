@@ -21,6 +21,7 @@ function Group() {
   const [infoError, setInfoError] = useState('');
 
   const refreshRequests = useRef({ group: 0, info: 0, audit: 0 });
+  const historyVisitedRef = useRef(false);
 
   // Only the latest issued read may publish data, errors or loading state.
   // Mutation-triggered refreshes invalidate older reads before they can undo
@@ -76,15 +77,21 @@ function Group() {
 
   useEffect(() => {
     const requests = refreshRequests.current;
+    historyVisitedRef.current = false;
     return () => { requests.group++; requests.info++; requests.audit++; };
   }, [code]);
 
   // Deferred to a microtask so the fetch effects don't synchronously
   // cascade renders (react-hooks/set-state-in-effect).
   useEffect(() => { queueMicrotask(fetchGroup); }, [fetchGroup]);
-  useEffect(() => { if (group) queueMicrotask(() => { fetchAuditLog(); }); }, [group, fetchAuditLog]);
-  // Info loads alongside the group (guarded inside fetchInfo)
+  // Info loads alongside the group (guarded inside fetchInfo). Audit log is
+  // lazy-loaded only after the user opens the History sub-tab.
   useEffect(() => { queueMicrotask(fetchInfo); }, [fetchInfo]);
+
+  const handleHistoryOpen = useCallback(() => {
+    historyVisitedRef.current = true;
+    fetchAuditLog();
+  }, [fetchAuditLog]);
 
   const isAdmin = Boolean(group?.can_manage);
 
@@ -269,8 +276,10 @@ function Group() {
       info={info}
       infoLoading={infoLoading}
       infoError={infoError}
-      onRefresh={() => { fetchGroup(); fetchAuditLog(); fetchInfo(); }}
+      onRefresh={() => { fetchGroup(); fetchInfo(); if (historyVisitedRef.current) fetchAuditLog(); }}
+      onRefreshLedger={() => { fetchGroup(); if (historyVisitedRef.current) fetchAuditLog(); }}
       onRefreshInfo={fetchInfo}
+      onHistoryOpen={handleHistoryOpen}
       AttachmentManager={AttachmentManager}
       attachmentProps={{ code }}
     />

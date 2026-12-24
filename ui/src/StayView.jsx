@@ -86,7 +86,7 @@ function StayView({ info, adapter, onInfoPatch, onRefreshInfo, askConfirm }) {
 
   const cancelEdit = () => {
     if (isDirty) {
-      askConfirm('Discard changes?', 'Your unsaved stay edits will be lost.', () => exitEdit(), 'Discard');
+      askConfirm(t('trip.discardTitle'), t('trip.stayDiscardMsg'), () => exitEdit(), t('trip.discard'));
       return;
     }
     exitEdit();
@@ -129,8 +129,8 @@ function StayView({ info, adapter, onInfoPatch, onRefreshInfo, askConfirm }) {
   };
 
   const askDelete = () => askConfirm(
-    'Clear stay details',
-    'Remove the stay details for this group? Lists, notes and expenses are not affected. This cannot be undone.',
+    t('trip.stayClearTitle'),
+    t('trip.stayClearMsg'),
     async () => {
       if (!adapter?.deleteStay) return;
       try {
@@ -142,7 +142,7 @@ function StayView({ info, adapter, onInfoPatch, onRefreshInfo, askConfirm }) {
         setError(err?.message || 'Delete failed');
       }
     },
-    '🗑 Clear stay',
+    `🗑 ${t('trip.stayClearBtn')}`,
   );
 
   const copyAddress = async () => {
@@ -151,7 +151,7 @@ function StayView({ info, adapter, onInfoPatch, onRefreshInfo, askConfirm }) {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1600);
     } else {
-      setError('Copy failed — select the text and copy manually.');
+      setError(t('trip.copyFailed'));
     }
   };
 
@@ -164,68 +164,68 @@ function StayView({ info, adapter, onInfoPatch, onRefreshInfo, askConfirm }) {
         <div className="ns-conflict-wrap">
           {conflict && (
             <div className="ns-conflict" role="alert">
-              Stay was updated by someone else since you started.
+              {t('trip.stayConflictNotice')}
               <div className="ns-conflict-actions">
-                <button type="button" className="btn btn-ghost btn-xs" onClick={loadLatest}>Load latest</button>
+                <button type="button" className="btn btn-ghost btn-xs" onClick={loadLatest}>{t('trip.loadLatest')}</button>
               </div>
             </div>
           )}
           {error && <div className="error" role="alert">{error}</div>}
         </div>
-        <label className="ns-field-label" htmlFor="ns-stay-title">Title</label>
+        <label className="ns-field-label" htmlFor="ns-stay-title">{t('trip.titleLabel')}</label>
         <input id="ns-stay-title" className="form-input" type="text" maxLength={100}
-          placeholder="e.g. Lake house" value={form.title} onChange={set('title')} />
-        <label className="ns-field-label" htmlFor="ns-stay-address">Address</label>
+          placeholder={t('trip.stayTitlePlaceholder')} value={form.title} onChange={set('title')} />
+        <label className="ns-field-label" htmlFor="ns-stay-address">{t('trip.address')}</label>
         <input id="ns-stay-address" className="form-input" type="text" maxLength={300}
-          placeholder="Street address" value={form.address} onChange={set('address')} />
-        <label className="ns-field-label" htmlFor="ns-stay-listing">Listing URL</label>
+          placeholder={t('trip.stayAddressPlaceholder')} value={form.address} onChange={set('address')} />
+        <label className="ns-field-label" htmlFor="ns-stay-listing">{t('trip.stayListingUrl')}</label>
         <input id="ns-stay-listing" className="form-input" type="url" maxLength={500}
           placeholder="https://…" value={form.listing_url} onChange={set('listing_url')} />
         <div className="ns-form-grid">
           <div>
-            <label className="ns-field-label" htmlFor="ns-stay-checkin">Check-in</label>
+            <label className="ns-field-label" htmlFor="ns-stay-checkin">{t('trip.checkIn')}</label>
             <input id="ns-stay-checkin" className="form-input" type="datetime-local"
               value={form.checkin_at} onChange={set('checkin_at')} />
           </div>
           <div>
-            <label className="ns-field-label" htmlFor="ns-stay-checkout">Check-out</label>
+            <label className="ns-field-label" htmlFor="ns-stay-checkout">{t('trip.checkOut')}</label>
             <input id="ns-stay-checkout" className="form-input" type="datetime-local"
               value={form.checkout_at} onChange={set('checkout_at')} />
           </div>
         </div>
-        <label className="ns-field-label" htmlFor="ns-stay-tz">Timezone</label>
+        <label className="ns-field-label" htmlFor="ns-stay-tz">{t('trip.stayTimezone')}</label>
         <select id="ns-stay-tz" className="form-input" value={form.timezone} onChange={set('timezone')}>
-          <option value="">— not set —</option>
+          <option value="">{t('trip.stayTimezoneUnset')}</option>
           {timezones.map(tz => <option key={tz} value={tz}>{tz}</option>)}
         </select>
-        <label className="ns-field-label" htmlFor="ns-stay-instructions">Instructions</label>
+        <label className="ns-field-label" htmlFor="ns-stay-instructions">{t('trip.stayInstructions')}</label>
         <textarea id="ns-stay-instructions" className="form-input ns-body-input" maxLength={2000} rows={3}
-          placeholder="Door codes, keyless entry, check-in steps…" value={form.instructions} onChange={set('instructions')} />
-        <label className="ns-field-label" htmlFor="ns-stay-parking">Parking</label>
+          placeholder={t('trip.stayInstructionsPlaceholder')} value={form.instructions} onChange={set('instructions')} />
+        <label className="ns-field-label" htmlFor="ns-stay-parking">{t('trip.stayParking')}</label>
         <input id="ns-stay-parking" className="form-input" type="text" maxLength={2000}
-          placeholder="Where to park, permits…" value={form.parking} onChange={set('parking')} />
-        <label className="ns-field-label" htmlFor="ns-stay-wifi">Wi-Fi</label>
+          placeholder={t('trip.stayParkingPlaceholder')} value={form.parking} onChange={set('parking')} />
+        <label className="ns-field-label" htmlFor="ns-stay-wifi">{t('trip.stayWifi')}</label>
         <input id="ns-stay-wifi" className="form-input" type="text" maxLength={2000}
-          placeholder="Network / password" value={form.wifi} onChange={set('wifi')} />
+          placeholder={t('trip.stayWifiPlaceholder')} value={form.wifi} onChange={set('wifi')} />
         <div className="ns-form-grid">
           <div>
-            <label className="ns-field-label" htmlFor="ns-stay-contact-name">Contact name</label>
+            <label className="ns-field-label" htmlFor="ns-stay-contact-name">{t('trip.stayContactName')}</label>
             <input id="ns-stay-contact-name" className="form-input" type="text" maxLength={60}
               value={form.contact_name} onChange={set('contact_name')} />
           </div>
           <div>
-            <label className="ns-field-label" htmlFor="ns-stay-contact-phone">Contact phone</label>
+            <label className="ns-field-label" htmlFor="ns-stay-contact-phone">{t('trip.stayContactPhone')}</label>
             <input id="ns-stay-contact-phone" className="form-input" type="text" maxLength={60}
               value={form.contact_phone} onChange={set('contact_phone')} />
           </div>
         </div>
         <div className="ns-sticky-actions">
           <span className="ns-sticky-status" aria-live="polite">
-            {saving ? 'Saving…' : error ? 'Save failed — Retry' : isDirty ? 'Unsaved changes' : ''}
+            {saving ? t('trip.statusSaving') : error ? t('trip.statusSaveFailed') : isDirty ? t('trip.statusUnsaved') : ''}
           </span>
-          <button type="button" className="btn btn-ghost btn-xs" onClick={cancelEdit}>Cancel</button>
+          <button type="button" className="btn btn-ghost btn-xs" onClick={cancelEdit}>{t('common.cancel')}</button>
           <button type="button" className="btn btn-primary btn-xs" disabled={saving} onClick={save}>
-            {saving ? 'Saving…' : 'Save stay'}
+            {saving ? t('trip.statusSaving') : t('trip.staySaveBtn')}
           </button>
         </div>
       </fieldset>
@@ -237,7 +237,7 @@ function StayView({ info, adapter, onInfoPatch, onRefreshInfo, askConfirm }) {
       <div className="empty-state">
         <span className="icon" style={{ color: 'var(--text-muted)' }}>🏠</span>
         <p>{t('trip.noStay')}</p>
-        <p style={{ fontSize: '0.82rem' }}>Share the address, check-in time and access instructions</p>
+        <p style={{ fontSize: '0.82rem' }}>{t('trip.stayNoDetailsSub')}</p>
         <button type="button" className="btn btn-primary btn-xs" style={{ marginTop: 10 }} onClick={startEdit}>{t('trip.addStay')}</button>
       </div>
     );
@@ -252,7 +252,7 @@ function StayView({ info, adapter, onInfoPatch, onRefreshInfo, askConfirm }) {
       {error && <div className="error" role="alert">{error}</div>}
       <div className="ns-stay-card">
         <div className="ns-stay-head">
-          <h3 className="ns-stay-title">{stay.title || 'Stay'}</h3>
+          <h3 className="ns-stay-title">{stay.title || t('trip.stay')}</h3>
           {stay.timezone && <span className="ns-stay-tz">{stay.timezone}</span>}
         </div>
         {stay.address && (
@@ -285,35 +285,35 @@ function StayView({ info, adapter, onInfoPatch, onRefreshInfo, askConfirm }) {
         )}
         {stay.instructions && (
           <div className="ns-stay-block">
-            <span className="ns-stay-label">Instructions</span>
+            <span className="ns-stay-label">{t('trip.stayInstructions')}</span>
             <div className="ns-stay-pre">{stay.instructions}</div>
           </div>
         )}
         {stay.parking && (
           <div className="ns-stay-block">
-            <span className="ns-stay-label">Parking</span>
+            <span className="ns-stay-label">{t('trip.stayParking')}</span>
             <div className="ns-stay-pre">{stay.parking}</div>
           </div>
         )}
         {stay.wifi && (
           <div className="ns-stay-block">
-            <span className="ns-stay-label">Wi-Fi</span>
+            <span className="ns-stay-label">{t('trip.stayWifi')}</span>
             <div className="ns-stay-pre">{stay.wifi}</div>
           </div>
         )}
         {(stay.contact_name || stay.contact_phone) && (
           <div className="ns-stay-row">
-            <span className="ns-stay-label">Contact</span>
+            <span className="ns-stay-label">{t('trip.stayContact')}</span>
             <span className="ns-stay-value">{[stay.contact_name, stay.contact_phone].filter(Boolean).join(' · ')}</span>
           </div>
         )}
         <div className="ns-stay-meta">
-          Updated {fmtNoteDate(stay.updated_at || stay.created_at)}
+          {t('trip.updatedAt', { date: fmtNoteDate(stay.updated_at || stay.created_at) })}
         </div>
         <div className="ns-sticky-actions">
           <span className="ns-flex" />
-          <button type="button" className="btn btn-ghost btn-xs" onClick={startEdit}>✏️ Edit</button>
-          <button type="button" className="btn btn-danger-outline btn-xs" onClick={askDelete}>🗑 Clear stay</button>
+          <button type="button" className="btn btn-ghost btn-xs" onClick={startEdit}>✏️ {t('common.edit')}</button>
+          <button type="button" className="btn btn-danger-outline btn-xs" onClick={askDelete}>🗑 {t('trip.stayClearBtn')}</button>
         </div>
       </div>
     </div>

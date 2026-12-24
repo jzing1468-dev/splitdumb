@@ -345,3 +345,82 @@ test('proxy.js sets security headers, blocks path traversal and .map files, and 
   assert.equal(apiRes.headers.get('referrer-policy'), 'no-referrer');
   assert.match(apiRes.headers.get('cache-control') || '', /no-store/);
 });
+
+test('groups-summary returns batch auth-gated statuses without leaking existence', async () => {
+  // Authorized member sees active group name; other group and nonexistent code both return identical 401
+  const memberRes = await req('GET', `/api/v1/groups-summary?codes=${groupCode},${otherGroupCode},NOPE99`, {
+    cookie: memberCookie1,
+  });
+  assert.equal(memberRes.status, 200);
+  assert.equal(memberRes.json.results[groupCode].status, 200);
+  assert.ok(memberRes.json.results[groupCode].name);
+  assert.deepEqual(memberRes.json.results[otherGroupCode], { status: 401 });
+  assert.deepEqual(memberRes.json.results.NOPE99, { status: 401 });
+
+  // Unauthenticated caller sees identical 401 for existing and missing codes
+  const anonRes = await req('GET', `/api/v1/groups-summary?codes=${groupCode},NOPE99`);
+  assert.equal(anonRes.status, 200);
+  assert.deepEqual(anonRes.json.results[groupCode], { status: 401 });
+  assert.deepEqual(anonRes.json.results.NOPE99, { status: 401 });
+
+  // Master admin sees 200 for existing and 404 for missing
+  const adminRes = await req('GET', `/api/v1/groups-summary?codes=${groupCode},NOPE99`, {
+    cookie: adminCookie,
+  });
+  assert.equal(adminRes.status, 200);
+  assert.equal(adminRes.json.results[groupCode].status, 200);
+  assert.deepEqual(adminRes.json.results.NOPE99, { status: 404 });
+
+  // Archived group returns 410 for member cookie
+  const arch = await req('POST', `/api/v1/groups/${groupCode}/archive`, { cookie: adminCookie });
+  assert.equal(arch.status, 200);
+  const archSummary = await req('GET', `/api/v1/groups-summary?codes=${groupCode}`, { cookie: memberCookie1 });
+  assert.deepEqual(archSummary.json.results[groupCode], { status: 410 });
+  const reopen = await req('POST', `/api/v1/groups/${groupCode}/reopen`, { cookie: adminCookie });
+  assert.equal(reopen.status, 200);
+});
+
+test('proxy.js serves gzip, ETag 304, immutable hashed assets, and preserves immutable attachment cache-control', async () => {
+  const assetsDir = path.join(staticDir, 'assets');
+  fs.mkdirSync(assetsDir, { recursive: true });
+  fs.writeFileSync(path.join(assetsDir, 'bundle-abc123.js'), 'console.log("hello");'.repeat(40));
+
+  const assetRes = await fetch(`${proxyBase}/splitdumb/assets/bundle-abc123.js`, {
+    headers: { 'accept-encoding': 'gzip' },
+  });
+  assert.equal(assetRes.status, 200);
+  assert.equal(assetRes.headers.get('cache-control'), 'public, max-age=31536000, immutable');
+  assert.equal(assetRes.headers.get('content-encoding'), 'gzip');
+  assert.match(assetRes.headers.get('vary') || '', /Accept-Encoding/i);
+  const etag = assetRes.headers.get('etag');
+  assert.ok(etag);
+
+  const notMod = await fetch(`${proxyBase}/splitdumb/assets/bundle-abc123.js`, {
+    headers: { 'if-none-match': etag },
+  });
+  assert.equal(notMod.status, 304);
+
+  // Upload attachment and confirm immutable Cache-Control survives proxy.js
+  const form = new FormData();
+  form.append('receipt', new Blob([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], { type: 'image/png' }), 'cache.png');
+  const up = await fetch(`${proxyBase}/splitdumb/api/v1/groups/${groupCode}/expenses/${expenseId}/attachments`, {
+    method: 'POST',
+    headers: { cookie: memberCookie1, 'x-member-id': aliceId },
+    body: form,
+  });
+  assert.equal(up.status, 201);
+  const att = await up.json();
+
+  const fileRes = await fetch(`${proxyBase}/splitdumb/api/v1/groups/${groupCode}/attachments/${att.id}/file`, {
+    headers: { cookie: memberCookie1 },
+  });
+  assert.equal(fileRes.status, 200);
+  assert.equal(fileRes.headers.get('cache-control'), 'private, max-age=31536000, immutable');
+  assert.equal(fileRes.headers.get('pragma'), null);
+  assert.equal(fileRes.headers.get('expires'), null);
+
+  await req('DELETE', `/api/v1/groups/${groupCode}/attachments/${att.id}`, {
+    cookie: memberCookie1,
+    headers: { 'x-member-id': aliceId },
+  });
+});

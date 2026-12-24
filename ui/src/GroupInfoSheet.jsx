@@ -37,14 +37,29 @@ const SECTION_KEYS = [
   { key: 'arrivals', labelKey: 'trip.arrivals' },
 ];
 
+const STAY_CONTENT_KEYS = [
+  'title', 'address', 'listing_url', 'checkin_at', 'checkout_at',
+  'instructions', 'parking', 'wifi', 'contact_name', 'contact_phone',
+];
+
+export function isStayFilled(data) {
+  if (!data) return false;
+  if (data.stay && typeof data.stay === 'object') {
+    return STAY_CONTENT_KEYS.some((k) => {
+      const v = data.stay[k];
+      return v != null && String(v).trim() !== '';
+    });
+  }
+  if (data.stay === null && 'stay' in data) return false;
+  return Boolean(data.counts?.stay);
+}
+
 function GroupInfoSheet({ open, onClose, info, loading, error, notes = [], members = [], actor, adapter, onRefresh, onRefreshInfo, inline = false, onLogExpense }) {
   const { t } = useI18n();
   const [section, setSection] = useState(inline ? 'notes' : 'stay');
   const [localInfo, setLocalInfo] = useState(null);
   const [confirmState, setConfirmState] = useState(null);
-  const [quickNoteText, setQuickNoteText] = useState('');
-  const [quickSaving, setQuickSaving] = useState(false);
-  const [quickError, setQuickError] = useState('');
+  const [liveNoteCount, setLiveNoteCount] = useState(null);
 
   const navRef = useRef(null);
   const openerRef = useRef(null);
@@ -59,8 +74,28 @@ function GroupInfoSheet({ open, onClose, info, loading, error, notes = [], membe
   const data = localInfo ?? (info ?? null);
   const infoError = localInfo || info ? '' : (error || '');
 
+  const noteCount = liveNoteCount ?? (Array.isArray(notes) ? notes.length : (data?.counts?.notes || 0));
+  const stayFilled = isStayFilled(data);
+  const listCount = Array.isArray(data?.lists) ? data.lists.length : (data?.counts?.lists || 0);
+  const arrivalCount = Array.isArray(data?.travel_plans) ? data.travel_plans.length : (data?.counts?.travel_plans || 0);
+  const memberCount = Array.isArray(members) ? members.length : 0;
+
+  const getSectionBadge = (key) => {
+    if (key === 'notes') return noteCount > 0 ? { text: String(noteCount), tone: 'count' } : null;
+    if (key === 'stay') return stayFilled ? { text: '✓', tone: 'filled', title: t('trip.stayFilled') } : null;
+    if (key === 'lists') return listCount > 0 ? { text: String(listCount), tone: 'count' } : null;
+    if (key === 'arrivals') {
+      if (arrivalCount <= 0) return null;
+      return {
+        text: memberCount > 0 ? `${arrivalCount}/${memberCount}` : String(arrivalCount),
+        tone: memberCount > 0 && arrivalCount >= memberCount ? 'filled' : 'count',
+      };
+    }
+    return null;
+  };
+
   // Styled confirm shared by the section views (destructive actions)
-  const askConfirm = (title, message, action, confirmLabel = 'Confirm') =>
+  const askConfirm = (title, message, action, confirmLabel = t('common.confirm')) =>
     setConfirmState({ title, message, action, confirmLabel });
 
   // Explicit close (✕ / scrim): Notes owns its dirty check via the ref.
@@ -108,36 +143,6 @@ function GroupInfoSheet({ open, onClose, info, loading, error, notes = [], membe
   const showSkeleton = open && noDataYet && loading && !infoError;
   const showLoadError = open && noDataYet && infoError;
 
-  const handleQuickJot = async (ev) => {
-    ev.preventDefault();
-    const text = quickNoteText.trim();
-    if (!text || !adapter?.addNote || quickSaving) return;
-    setQuickSaving(true);
-    setQuickError('');
-    try {
-      const firstLine = text.split('\n')[0].slice(0, 50);
-      await adapter.addNote({ title: firstLine, body: text, pinned: false });
-      setQuickNoteText('');
-      if (onRefresh) onRefresh();
-    } catch (err) {
-      setQuickError(err?.message || 'Failed to save note');
-    }
-    finally { setQuickSaving(false); }
-  };
-
-  const createTemplateNote = async (title, body) => {
-    if (!adapter?.addNote || quickSaving) return;
-    setQuickSaving(true);
-    setQuickError('');
-    try {
-      await adapter.addNote({ title, body, pinned: false });
-      if (onRefresh) onRefresh();
-    } catch (err) {
-      setQuickError(err?.message || 'Failed to create template note');
-    }
-    finally { setQuickSaving(false); }
-  };
-
   const innerBody = (
     <>
       {showSkeleton && (
@@ -152,7 +157,7 @@ function GroupInfoSheet({ open, onClose, info, loading, error, notes = [], membe
           <span className="icon" style={{ color: 'var(--text-muted)' }}>⚠️</span>
           <p role="alert">{infoError}</p>
           <button type="button" className="btn btn-ghost btn-xs" style={{ marginTop: 8 }} onClick={() => { onRefreshInfo?.(); }}>
-            Retry
+            {t('trip.retry')}
           </button>
         </div>
       )}
@@ -169,37 +174,6 @@ function GroupInfoSheet({ open, onClose, info, loading, error, notes = [], membe
           </div>
         </>
       )}
-      {Boolean(open) && section === 'notes' && adapter?.addNote && (
-        <div style={{ marginBottom: 14 }}>
-          {quickError && <div className="error" style={{ margin: '0 0 8px' }} role="alert">{quickError}</div>}
-          <form onSubmit={handleQuickJot} style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8 }}>
-            <input
-              className="form-input"
-              style={{ flex: 1, padding: '8px 12px', fontSize: '0.84rem' }}
-              placeholder={t('trip.quickNotePlaceholder')}
-              value={quickNoteText}
-              onChange={e => setQuickNoteText(e.target.value)}
-            />
-            <button type="submit" className="btn btn-primary btn-xs" style={{ width: 'auto', padding: '7px 12px' }} disabled={quickSaving || !quickNoteText.trim()}>
-              {quickSaving ? t('common.saving') : t('trip.addNoteBtn')}
-            </button>
-          </form>
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-            <button type="button" className="btn btn-ghost btn-xs" style={{ padding: '2px 8px' }} disabled={quickSaving}
-              onClick={() => createTemplateNote('Trip Itinerary', '# Day 1\n- [ ] Check-in & drop bags\n- [ ] Dinner\n\n# Day 2\n- [ ] Morning activity\n- [ ] Lunch')}>
-              {t('trip.tplItinerary')}
-            </button>
-            <button type="button" className="btn btn-ghost btn-xs" style={{ padding: '2px 8px' }} disabled={quickSaving}
-              onClick={() => createTemplateNote('Food & Coffee Spots', '- **Breakfast**: \n- **Lunch**: \n- **Dinner**: ')}>
-              {t('trip.tplFood')}
-            </button>
-            <button type="button" className="btn btn-ghost btn-xs" style={{ padding: '2px 8px' }} disabled={quickSaving}
-              onClick={() => createTemplateNote('House, Wi-Fi & Parking', '- **Door code**: \n- **Wi-Fi**: \n- **Parking**: ')}>
-              {t('trip.tplHouse')}
-            </button>
-          </div>
-        </div>
-      )}
       <NotesWorkspace
         ref={workspaceRef}
         active={Boolean(open) && section === 'notes'}
@@ -208,6 +182,7 @@ function GroupInfoSheet({ open, onClose, info, loading, error, notes = [], membe
         actor={actor}
         adapter={adapter}
         onRefresh={onRefresh}
+        onCountChange={setLiveNoteCount}
         onEscapeBottom={() => setSection('stay')}
         onCloseRequest={onClose}
       />
@@ -233,6 +208,7 @@ function GroupInfoSheet({ open, onClose, info, loading, error, notes = [], membe
         <div className="shell-subnav" role="tablist" aria-label="Trip sections">
           {SECTION_KEYS.map(s => {
             const label = t(s.labelKey);
+            const badge = getSectionBadge(s.key);
             return (
               <button
                 key={s.key}
@@ -243,8 +219,16 @@ function GroupInfoSheet({ open, onClose, info, loading, error, notes = [], membe
                 className={`shell-subnav-btn${section === s.key ? ' active' : ''}`}
                 onClick={() => setSection(s.key)}
               >
-                {label}
-                {s.key === 'notes' && notes.length > 0 ? ` (${notes.length})` : ''}
+                <span className="shell-subnav-label">{label}</span>
+                {badge && (
+                  <span
+                    className={`shell-subnav-badge is-${badge.tone}`}
+                    data-subnav-badge={s.key}
+                    title={badge.title || undefined}
+                  >
+                    {badge.text}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -262,6 +246,7 @@ function GroupInfoSheet({ open, onClose, info, loading, error, notes = [], membe
           <nav className="ns-nav" aria-label="Group info sections">
             {SECTION_KEYS.map(s => {
               const label = t(s.labelKey);
+              const badge = getSectionBadge(s.key);
               return (
                 <button
                   key={s.key}
@@ -269,6 +254,9 @@ function GroupInfoSheet({ open, onClose, info, loading, error, notes = [], membe
                   type="button"
                   className={`ns-nav-pill${section === s.key ? ' active' : ''}`}
                   aria-current={section === s.key ? 'true' : undefined}
+                  data-badge={badge?.text || undefined}
+                  data-badge-tone={badge?.tone || undefined}
+                  title={badge?.title || undefined}
                   onClick={() => setSection(s.key)}
                 >
                   {label}

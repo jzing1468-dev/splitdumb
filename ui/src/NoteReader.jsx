@@ -1,20 +1,17 @@
 /**
- * NoteReader — one focused note (Proposal D2).
- * Title as heading, preserved line breaks, safe http(s) links, secondary
- * metadata, and actions that stay reachable while the body scrolls.
- *
- * Props:
- *   - note: { id, title, body, pinned, author_name, created_at, updated_at }
- *   - onBack, onEdit, onTogglePin(note), onDelete(note)
+ * NoteReader — focused document card with interactive checklists, click-to-copy
+ * inline code chips, safe http(s) links, headings, quotes, lists, and sticky actions.
  */
 import { useState } from 'react';
 import { fmtNoteDate } from './dateFormat';
-import { displayTitle } from './noteSearch';
+import { displayTitle, countNoteChecklist } from './noteSearch';
 import { copyText } from './clipboard';
 import { useI18n } from './i18n';
 
 /** Only http(s) URLs become links; everything else stays plain text. */
 const URL_RE = /(https?:\/\/[^\s<>"']+)/g;
+const INLINE_CODE_RE = /(`[^`\n]+`)/g;
+const BOLD_RE = /(\*\*[^*\n]+\*\*)/g;
 
 function linkEnd(part) {
   let end = part.length;
@@ -31,8 +28,8 @@ function linkEnd(part) {
   return end;
 }
 
-function renderInline(text) {
-  // First linkify safe http(s) URLs, then render **bold** spans safely in plain text chunks.
+function renderInline(text, onCopyCode, copyTitle) {
+  // First linkify safe http(s) URLs, then render `code` and **bold** spans safely in plain text chunks.
   return String(text || '')
     .split(URL_RE)
     .map((part, i) => {
@@ -41,23 +38,50 @@ function renderInline(text) {
         const url = part.slice(0, end);
         return [<a key={`u-${i}`} href={url} target="_blank" rel="noopener noreferrer">{url}</a>, part.slice(end)];
       }
-      return part.split(/(\*\*[^*]+\*\*)/g).map((seg, j) => {
-        if (seg.startsWith('**') && seg.endsWith('**') && seg.length > 4) {
-          return <strong key={`b-${i}-${j}`}>{seg.slice(2, -2)}</strong>;
+      return part.split(INLINE_CODE_RE).map((seg, j) => {
+        if (seg.startsWith('`') && seg.endsWith('`') && seg.length > 2) {
+          const codeText = seg.slice(1, -1);
+          return (
+            <code
+              key={`c-${i}-${j}`}
+              className="ns-md-code"
+              role="button"
+              tabIndex={0}
+              title={copyTitle}
+              onClick={() => onCopyCode?.(codeText)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onCopyCode?.(codeText);
+                }
+              }}
+            >
+              {codeText}
+            </code>
+          );
         }
-        return seg;
+        return seg.split(BOLD_RE).map((chunk, k) => {
+          if (chunk.startsWith('**') && chunk.endsWith('**') && chunk.length > 4) {
+            return <strong key={`b-${i}-${j}-${k}`}>{chunk.slice(2, -2)}</strong>;
+          }
+          return chunk;
+        });
       });
     });
 }
 
-function renderBody(body) {
+function renderBody(body, { note, onToggleTask, taskPending, onCopyCode, copyTitle }) {
   const lines = String(body || '').split('\n');
   return lines.map((line, idx) => {
-    const heading = line.match(/^#{1,3}\s+(.*)$/);
+    if (/^\s*---+\s*$/.test(line)) {
+      return <hr key={idx} className="ns-md-hr" />;
+    }
+    const heading = line.match(/^(#{1,3})\s+(.*)$/);
     if (heading) {
+      const level = heading[1].length;
       return (
-        <div key={idx} style={{ fontWeight: 700, fontSize: '0.96rem', marginTop: idx > 0 ? 10 : 0, marginBottom: 4, color: 'var(--text)' }}>
-          {renderInline(heading[1])}
+        <div key={idx} className={`ns-md-h ns-md-h${level}`}>
+          {renderInline(heading[2], onCopyCode, copyTitle)}
         </div>
       );
     }
@@ -65,29 +89,53 @@ function renderBody(body) {
     if (check) {
       const done = check[1].toLowerCase() === 'x';
       return (
-        <div key={idx} style={{ display: 'flex', alignItems: 'flex-start', gap: 6, margin: '3px 0', textDecoration: done ? 'line-through' : 'none', opacity: done ? 0.65 : 1 }}>
-          <span>{done ? '☑' : '☐'}</span>
-          <span>{renderInline(check[2])}</span>
+        <label key={idx} className={`ns-md-task${done ? ' is-done' : ''}`}>
+          <input
+            type="checkbox"
+            className="ns-md-checkbox"
+            checked={done}
+            disabled={!onToggleTask || taskPending}
+            onChange={() => onToggleTask?.(note, idx)}
+          />
+          <span className="ns-md-task-text">{renderInline(check[2], onCopyCode, copyTitle)}</span>
+        </label>
+      );
+    }
+    const quote = line.match(/^\s*>\s?(.*)$/);
+    if (quote) {
+      return (
+        <blockquote key={idx} className="ns-md-quote">
+          {renderInline(quote[1], onCopyCode, copyTitle)}
+        </blockquote>
+      );
+    }
+    const ordered = line.match(/^\s*(\d+)\.\s+(.*)$/);
+    if (ordered) {
+      return (
+        <div key={idx} className="ns-md-ol">
+          <span className="ns-md-ol-num">{ordered[1]}.</span>
+          <span>{renderInline(ordered[2], onCopyCode, copyTitle)}</span>
         </div>
       );
     }
-    const bullet = line.match(/^\s*[-•]\s+(.*)$/);
+    const bullet = line.match(/^\s*[-•*]\s+(.*)$/);
     if (bullet) {
       return (
-        <div key={idx} style={{ display: 'flex', alignItems: 'flex-start', gap: 6, margin: '2px 0', paddingLeft: 4 }}>
-          <span>•</span>
-          <span>{renderInline(bullet[1])}</span>
+        <div key={idx} className="ns-md-bullet">
+          <span className="ns-md-dot" aria-hidden="true">•</span>
+          <span>{renderInline(bullet[1], onCopyCode, copyTitle)}</span>
         </div>
       );
     }
-    if (line.trim() === '') return <div key={idx} style={{ height: 8 }} />;
-    return <div key={idx}>{renderInline(line)}</div>;
+    if (line.trim() === '') return <div key={idx} className="ns-md-spacer" />;
+    return <div key={idx}>{renderInline(line, onCopyCode, copyTitle)}</div>;
   });
 }
 
-function NoteReader({ note, onBack, onEdit, onTogglePin, onDelete }) {
+function NoteReader({ note, members = [], onBack, onEdit, onTogglePin, onToggleTask, taskPending = false, onDelete }) {
   const { t } = useI18n();
   const [copied, setCopied] = useState(false);
+  const [codeToast, setCodeToast] = useState('');
   const [copyError, setCopyError] = useState('');
 
   const copy = async () => {
@@ -97,25 +145,65 @@ function NoteReader({ note, onBack, onEdit, onTogglePin, onDelete }) {
       setCopyError('');
       window.setTimeout(() => setCopied(false), 1600);
     } else {
-      setCopyError('Copy failed — select the text and copy manually.');
+      setCopyError(t('trip.copyFailed'));
     }
   };
 
+  const handleCopyCode = async (value) => {
+    const ok = await copyText(value);
+    if (ok) {
+      setCodeToast(t('trip.codeCopied'));
+      setCopyError('');
+      window.setTimeout(() => setCodeToast(''), 1400);
+    } else {
+      setCopyError(t('trip.copyFailed'));
+    }
+  };
+
+  const authorColor = members.find(m => String(m.id) === String(note.author_member_id))?.color || '#64748b';
+  const authorName = note.author_name || '?';
+  const authorInitial = authorName.trim().slice(0, 1).toUpperCase() || '?';
+  const checklist = countNoteChecklist(note.body);
   const created = fmtNoteDate(note.created_at);
   const edited = note.updated_at && note.updated_at !== note.created_at
-    ? ` · Edited ${fmtNoteDate(note.updated_at)}` : '';
+    ? t('trip.editedAt', { date: fmtNoteDate(note.updated_at) }) : '';
 
   return (
     <div className="ns-reader">
-      <button type="button" className="btn btn-ghost btn-xs ns-back" onClick={onBack}>{t('trip.back')}</button>
-      <h2 className="ns-reader-title">
-        {displayTitle(note)}{note.pinned && <span className="ns-pin-flag">📌</span>}
-      </h2>
-      <div className="ns-reader-meta">
-        {note.author_name || '?'} · {created}{edited}
+      <div className="ns-reader-top">
+        <button type="button" className="btn btn-ghost btn-xs ns-back" onClick={onBack}>{t('trip.back')}</button>
+        <div className="ns-reader-chips">
+          {note.pinned && <span className="ns-pinned-chip">📌 {t('trip.pinnedBadge')}</span>}
+          {checklist.total > 0 && (
+            <span className={`ns-check-pill${checklist.done === checklist.total ? ' is-complete' : ''}`}>
+              ☑ {t('trip.tasksProgress', checklist)}
+            </span>
+          )}
+          {codeToast && <span className="ns-code-toast" role="status">{codeToast}</span>}
+        </div>
       </div>
-      <div className="ns-reader-body">{renderBody(note.body)}</div>
-      {copyError && <div className="error" role="alert">{copyError}</div>}
+
+      <article className="ns-reader-card">
+        <h2 className="ns-reader-title">{displayTitle(note)}</h2>
+        <div className="ns-reader-meta">
+          <span className="ns-avatar-sm" style={{ background: authorColor }} aria-hidden="true">{authorInitial}</span>
+          <span>{authorName}</span>
+          <span aria-hidden="true">·</span>
+          <span>{created}</span>
+          {edited && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span>{edited}</span>
+            </>
+          )}
+        </div>
+        <div className="ns-reader-body">
+          {renderBody(note.body, { note, onToggleTask, taskPending, onCopyCode: handleCopyCode, copyTitle: t('trip.copy') })}
+        </div>
+      </article>
+
+      {copyError && <div className="error" style={{ marginTop: 10 }} role="alert">{copyError}</div>}
+
       <div className="ns-reader-actions">
         <button type="button" className="btn btn-ghost btn-xs" onClick={onEdit}>✏️ {t('common.edit')}</button>
         <button type="button" className="btn btn-ghost btn-xs" onClick={copy}>
@@ -125,7 +213,9 @@ function NoteReader({ note, onBack, onEdit, onTogglePin, onDelete }) {
           {note.pinned ? `📌 ${t('trip.unpin')}` : `📌 ${t('trip.pin')}`}
         </button>
         <span className="ns-flex" />
-        <button type="button" className="btn btn-danger-outline btn-xs" onClick={() => onDelete(note)}>🗑 {t('common.delete')}</button>
+        <button type="button" className="btn btn-danger-outline btn-xs ns-delete-pill" onClick={() => onDelete(note)}>
+          🗑 {t('common.delete')}
+        </button>
       </div>
     </div>
   );
