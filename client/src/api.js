@@ -228,6 +228,35 @@ export const api = {
   redeemInvite: (token) => request(`/invite/${encodeURIComponent(token)}/redeem`, { method: 'POST' }),
 
   addMember: (code, name) => memberRequest(code, `/groups/${code}/members`, { method: 'POST', body: JSON.stringify({ name }) }),
+  addMembersBatch: (code, names) => memberRequest(code, `/groups/${code}/members/batch`, { method: 'POST', body: JSON.stringify({ names }) }),
+  extractMembersFromImage: async (code, file, mode = 'auto') => {
+    const actor = getSelectedMember(code);
+    const headers = {};
+    if (actor && actor.id) headers['X-Member-Id'] = actor.id;
+    const formData = new FormData();
+    // Send original screenshot without lossy client-side recompression so tiny text stays crisp.
+    formData.append('screenshot', file);
+    formData.append('mode', mode || 'auto');
+    const res = await fetch(`${API_BASE}/groups/${code}/members/extract-image`, {
+      method: 'POST',
+      headers,
+      credentials: 'include',
+      body: formData,
+    });
+    let data = null;
+    try {
+      data = await res.json();
+    } catch {
+      // Non-JSON body: fall through to HTTP status error.
+    }
+    if (!res.ok) {
+      const err = new Error((data && data.error) || `HTTP ${res.status}`);
+      err.status = res.status;
+      if (data) err.body = data;
+      throw err;
+    }
+    return data;
+  },
   editMember: (code, id, data) => memberRequest(code, `/groups/${code}/members/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
   removeMember: (code, id, force = false) => memberRequest(code, `/groups/${code}/members/${id}${force ? '?force=true' : ''}`, { method: 'DELETE' }),
 

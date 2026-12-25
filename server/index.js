@@ -26,6 +26,7 @@ const { calculateSimplifiedDebts, nameToColor, nextColorForGroup, validateNote, 
   validateSubgroup, validateCurrency, validateExchangeRate,
   DEFAULT_CURRENCY, normalizeCurrencyCode, formatMoney,
   LIST_KINDS, TRAVEL_STATUSES } = require('@splitdumb/core');
+const { extractMembersFromImage, ALLOWED_OCR_MODES } = require('./memberOcr');
 const multer = require('multer');
 const crypto = require('crypto');
 const path = require('path');
@@ -35,9 +36,12 @@ const fs = require('fs');
 const UPLOAD_DIR = path.resolve(__dirname, 'uploads');
 const ALLOWED_UPLOAD_EXTS = new Set(['.jpg', '.jpeg', '.png', '.gif', '.webp', '.pdf']);
 const ALLOWED_UPLOAD_MIMES = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'application/pdf']);
+const ALLOWED_OCR_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp']);
+const ALLOWED_OCR_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const MAX_ATTACHMENTS_PER_EXPENSE = 10;
 const MAX_ATTACHMENTS_PER_GROUP = 50;
 const MAX_EXPENSE_DESCRIPTION_LEN = 200;
+const MAX_GROUP_MEMBERS = 100;
 
 const storage = multer.diskStorage({
   // Created lazily so importing the app (e.g. in tests) never touches the disk.
@@ -61,6 +65,33 @@ const upload = multer({
       cb(null, true);
     } else {
       const err = new Error('Only JPG, PNG, GIF, WebP images and PDFs are allowed');
+      err.code = 'INVALID_FILE_TYPE';
+      cb(err);
+    }
+  },
+});
+
+const memberImageStorage = multer.diskStorage({
+  destination: (req, file, cb) => {
+    fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+    cb(null, UPLOAD_DIR);
+  },
+  filename: (req, file, cb) => {
+    const rawExt = path.extname(file.originalname || '').toLowerCase();
+    const safeExt = ALLOWED_OCR_EXTS.has(rawExt) ? rawExt : '';
+    cb(null, `ocr-${uuidv4()}-${Date.now()}${safeExt}`);
+  },
+});
+const memberImageUpload = multer({
+  storage: memberImageStorage,
+  limits: { fileSize: 10 * 1024 * 1024 }, // 10MB
+  fileFilter: (req, file, cb) => {
+    const ext = path.extname(file.originalname || '').toLowerCase();
+    const mime = (file.mimetype || '').toLowerCase();
+    if (ALLOWED_OCR_EXTS.has(ext) && ALLOWED_OCR_MIMES.has(mime)) {
+      cb(null, true);
+    } else {
+      const err = new Error('Only JPG, PNG, and WebP images are allowed');
       err.code = 'INVALID_FILE_TYPE';
       cb(err);
     }
@@ -1071,8 +1102,8 @@ app.post('/api/v1/groups/:code/members', (req, res) => {
     return res.status(400).json({ error: 'Member name must be 1-30 characters' });
   }
   const memberCountResult = getOnce('SELECT COUNT(*) as count FROM members WHERE group_id = ?', group.id);
-  if ((memberCountResult?.count || 0) >= 20) {
-    return res.status(400).json({ error: 'Maximum 20 members per group' });
+  if ((memberCountResult?.count || 0) >= MAX_GROUP_MEMBERS) {
+    return res.status(400).json({ error: `Maximum ${MAX_GROUP_MEMBERS} members per group` });
   }
   const existing = getOnce('SELECT id FROM members WHERE group_id = ? AND LOWER(name) = LOWER(?)', group.id, name.trim());
   if (existing) {
@@ -1090,6 +1121,137 @@ app.post('/api/v1/groups/:code/members', (req, res) => {
   } catch (err) {
     if (isBusyError(err)) return res.status(503).json({ error: BUSY_ERROR_MSG });
     res.status(500).json({ error: 'Failed to add member' });
+  }
+});
+
+function requireMemberImportBeforeUpload(req, res, next) {
+  if (req.group.roster_locked && !req.isAdmin) {
+    return res.status(403).json({ error: 'Member list is locked by admin' });
+  }
+  const clientIp = getClientIp(req);
+  if (uploadLimiter.isLimited(clientIp)) {
+    return res.status(429).json({ error: 'Too many uploads. Please try again later.' });
+  }
+  uploadLimiter.hit(clientIp);
+  next();
+}
+
+app.post(
+  '/api/v1/groups/:code/members/extract-image',
+  requireMemberImportBeforeUpload,
+  memberImageUpload.single('screenshot'),
+  asyncRoute(async (req, res) => {
+    if (!req.file) {
+      return res.status(400).json({ error: 'No screenshot uploaded' });
+    }
+    try {
+      const mode = String(req.body?.mode || 'auto').trim().toLowerCase();
+      if (!ALLOWED_OCR_MODES.has(mode)) {
+        return res.status(400).json({ error: 'Invalid OCR mode' });
+      }
+      if (!matchesUploadMagicBytes(req.file.path, req.file.mimetype)) {
+        return res.status(400).json({ error: 'Uploaded file content does not match its declared file type' });
+      }
+      const result = await extractMembersFromImage(req.file.path, { mode });
+      return res.json({
+        members: result.members,
+        expected_count: result.expected_count,
+        detected_layout: result.detected_layout,
+        warnings: result.warnings,
+        elapsed_ms: result.elapsed_ms,
+      });
+    } catch (err) {
+      if (err?.code === 'OCR_INVALID_MODE') {
+        return res.status(400).json({ error: err.message || 'Invalid OCR mode' });
+      }
+      if (err?.code === 'OCR_BUSY') {
+        return res.status(503).json({ error: err.message || 'OCR is busy, please try again shortly' });
+      }
+      if (err?.code === 'OCR_UNAVAILABLE') {
+        return res.status(503).json({ error: err.message || 'Local OCR runtime is unavailable' });
+      }
+      if (err?.code === 'OCR_TIMEOUT') {
+        return res.status(504).json({ error: err.message || 'Screenshot extraction timed out' });
+      }
+      if (err?.code === 'OCR_INVALID_IMAGE') {
+        return res.status(400).json({ error: err.message || 'Invalid image file' });
+      }
+      console.error('Member OCR extraction failed:', err);
+      return res.status(500).json({ error: 'Failed to extract members from screenshot' });
+    } finally {
+      unlinkFilesBestEffort([req.file.path]);
+    }
+  })
+);
+
+app.post('/api/v1/groups/:code/members/batch', (req, res) => {
+  const group = req.group;
+  if (group.roster_locked && !req.isAdmin) {
+    return res.status(403).json({ error: 'Member list is locked by admin' });
+  }
+  const rawNames = req.body?.names;
+  if (!Array.isArray(rawNames) || rawNames.length === 0 || rawNames.length > MAX_GROUP_MEMBERS) {
+    return res.status(400).json({ error: `Provide between 1 and ${MAX_GROUP_MEMBERS} member names` });
+  }
+  const trimmedNames = [];
+  for (const raw of rawNames) {
+    if (typeof raw !== 'string') {
+      return res.status(400).json({ error: 'Member names must be 1-30 characters' });
+    }
+    const name = raw.trim();
+    if (name.length === 0 || name.length > 30) {
+      return res.status(400).json({ error: 'Member names must be 1-30 characters' });
+    }
+    trimmedNames.push(name);
+  }
+
+  const existingMembers = allOnce('SELECT id, name FROM members WHERE group_id = ?', group.id);
+  const existingKeys = new Set(existingMembers.map((m) => String(m.name || '').trim().toLowerCase()));
+  const seenInBatch = new Set();
+  const toInsert = [];
+  const skipped = [];
+
+  for (const name of trimmedNames) {
+    const key = name.toLowerCase();
+    if (existingKeys.has(key)) {
+      skipped.push({ name, reason: 'already_exists' });
+    } else if (seenInBatch.has(key)) {
+      skipped.push({ name, reason: 'duplicate_in_batch' });
+    } else {
+      seenInBatch.add(key);
+      toInsert.push(name);
+    }
+  }
+
+  if (existingMembers.length + toInsert.length > MAX_GROUP_MEMBERS) {
+    const remaining = Math.max(0, MAX_GROUP_MEMBERS - existingMembers.length);
+    return res.status(400).json({
+      error: `Maximum ${MAX_GROUP_MEMBERS} members per group (${remaining} slots remaining)`,
+    });
+  }
+
+  if (toInsert.length === 0) {
+    return res.json({ added: [], skipped });
+  }
+
+  try {
+    const added = transaction(() => {
+      const created = [];
+      for (let i = 0; i < toInsert.length; i++) {
+        const id = uuidv4();
+        const name = toInsert[i];
+        const color = nextColorForGroup(existingMembers.length + i);
+        runOnce('INSERT INTO members (id, group_id, name, color) VALUES (?, ?, ?, ?)', id, group.id, name, color);
+        auditLog(req, 'create', 'member', id, { name, group_code: group.code, source: 'import' });
+        created.push(getOnce('SELECT * FROM members WHERE id = ?', id));
+      }
+      return created;
+    });
+    return res.status(201).json({ added, skipped });
+  } catch (err) {
+    if (isBusyError(err)) return res.status(503).json({ error: BUSY_ERROR_MSG });
+    console.error('Batch member add failed:', err);
+    return res.status(500).json({ error: 'Failed to add members' });
   }
 });
 

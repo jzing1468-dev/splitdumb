@@ -136,6 +136,8 @@ function Group() {
     editExpense: async (id, data) => api.editExpense(code, id, data),
     deleteExpense: async (id) => api.deleteExpense(code, id),
     addMember: async (name) => api.addMember(code, name),
+    addMembersBatch: async (names) => api.addMembersBatch(code, names),
+    extractMembersFromImage: async (file, mode) => api.extractMembersFromImage(code, file, mode),
     editMember: async (id, data) => api.editMember(code, id, data),
     addSubgroup: async (data) => api.addSubgroup(code, data),
     updateSubgroup: async (id, data) => api.updateSubgroup(code, id, data),

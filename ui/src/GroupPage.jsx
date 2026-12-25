@@ -5,6 +5,7 @@ import AddExpense from './AddExpense';
 import AddSettlement from './AddSettlement';
 import IdentityPicker from './IdentityPicker';
 import ProfileEdit from './ProfileEdit';
+import ImportMembersModal from './ImportMembersModal';
 import ConfirmDialog from './ConfirmDialog';
 import GroupInfoSheet, { isStayFilled } from './GroupInfoSheet';
 import { stripNoteMarkdown } from './noteSearch';
@@ -271,6 +272,7 @@ function GroupPage({
   const [savingMemberEdit, setSavingMemberEdit] = useState(false);
   const [newMember, setNewMember] = useState('');
   const [showAddMember, setShowAddMember] = useState(false);
+  const [showImportMembers, setShowImportMembers] = useState(false);
   const [showAddExpense, setShowAddExpense] = useState(false);
   const [editingExpenseId, setEditingExpenseId] = useState(null);
   const [duplicateExpenseId, setDuplicateExpenseId] = useState(null);
@@ -2696,6 +2698,16 @@ function GroupPage({
                   >
                     + {t('gp.addPersonBtn')}
                   </button>
+                  {(adapter?.extractMembersFromImage || adapter?.addMembersBatch) && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-xs"
+                      style={{ width: 'auto', padding: '7px 12px', borderRadius: 10, whiteSpace: 'nowrap' }}
+                      onClick={() => setShowImportMembers(true)}
+                    >
+                      {t('gp.importMembersBtn')}
+                    </button>
+                  )}
                 </form>
               )}
 
@@ -2978,6 +2990,14 @@ function GroupPage({
           adapter={adapter}
           onClose={() => setShowProfileEdit(false)}
           onSaved={() => { setShowProfileEdit(false); if (onRefresh) onRefresh(); }}
+        />
+      )}
+      {showImportMembers && (
+        <ImportMembersModal
+          members={members}
+          adapter={adapter}
+          onClose={() => setShowImportMembers(false)}
+          onImported={() => { setShowImportMembers(false); if (onRefresh) onRefresh(); }}
         />
       )}
       {showAddExpense && (
