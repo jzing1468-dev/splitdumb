@@ -120,7 +120,7 @@ await test('Trip subtab indicators reflect empty, populated, all-null stay, and 
   });
   await tick();
   assert(badgeText('notes') === '2', `Expected notes badge 2, got ${badgeText('notes')}`);
-  assert(badgeText('stay') === '✓' && badgeEl('stay').classList.contains('is-filled'), `Expected stay ✓ is-filled, got ${badgeText('stay')}`);
+  assert(Boolean(badgeEl('stay')?.querySelector('svg')) && badgeEl('stay').classList.contains('is-filled'), `Expected stay SVG check is-filled, got ${badgeEl('stay')?.innerHTML}`);
   assert(badgeText('lists') === '2', `Expected lists badge 2, got ${badgeText('lists')}`);
   assert(badgeText('arrivals') === '2/4', `Expected arrivals badge 2/4, got ${badgeText('arrivals')}`);
 
@@ -333,7 +333,7 @@ await test('Chinese (zh) mode localizes Notes, Stay, Lists, and Arrivals without
   const readerText = host.textContent;
   assert(readerText.includes('已置顶') && readerText.includes('编辑于'), 'Missing Chinese NoteReader labels');
 
-  await click('✏️ 编辑');
+  await click('编辑');
   assert(!host.textContent.includes('有未保存的修改'), 'Clean editor should not show unsaved changes');
   await setInput('#ns-editor-body', '密码 `9999`');
   const editorText = host.textContent;

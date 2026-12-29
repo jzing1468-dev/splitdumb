@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { api, API_BASE } from '../api';
-import { useI18n } from '@splitdumb/ui';
+import { useI18n, FileTextIcon, CloseIcon, ExternalLinkIcon } from '@splitdumb/ui';
 
 function AttachmentManager({ code, expenseId, readOnly = false }) {
   const { t } = useI18n();
@@ -106,7 +106,7 @@ function AttachmentManager({ code, expenseId, readOnly = false }) {
                       background: 'var(--surface2)', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border)',
                       fontSize: '1.5rem', color: 'var(--text-muted)',
                     }}>
-                      📄
+                      <FileTextIcon size={24} />
                     </div>
                     <div style={{
                       fontSize: '0.62rem', textAlign: 'center', marginTop: 3,
@@ -127,8 +127,9 @@ function AttachmentManager({ code, expenseId, readOnly = false }) {
                       cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
                     }}
                     title="Remove attachment"
+                    aria-label="Remove attachment"
                   >
-                    ✕
+                    <CloseIcon size={11} />
                   </button>
                 )}
               </div>
@@ -177,7 +178,8 @@ function AttachmentManager({ code, expenseId, readOnly = false }) {
                   className="btn btn-secondary btn-xs"
                   style={{ width: 'auto', textDecoration: 'none' }}
                 >
-                  {t('att.openFull')} ↗
+                  <span>{t('att.openFull')}</span>
+                  <ExternalLinkIcon size={12} />
                 </a>
                 <button
                   type="button"
@@ -185,7 +187,8 @@ function AttachmentManager({ code, expenseId, readOnly = false }) {
                   style={{ width: 'auto' }}
                   onClick={() => setPreviewAtt(null)}
                 >
-                  ✕ {t('common.close')}
+                  <CloseIcon size={12} />
+                  <span>{t('common.close')}</span>
                 </button>
               </div>
             </div>

@@ -7,6 +7,7 @@ import { fmtNoteDate } from './dateFormat';
 import { displayTitle, countNoteChecklist } from './noteSearch';
 import { copyText } from './clipboard';
 import { useI18n } from './i18n';
+import { PinIcon, CheckSquareIcon, PencilIcon, CopyIcon, CheckIcon, TrashIcon } from './Icons';
 
 /** Only http(s) URLs become links; everything else stays plain text. */
 const URL_RE = /(https?:\/\/[^\s<>"']+)/g;
@@ -173,10 +174,11 @@ function NoteReader({ note, members = [], onBack, onEdit, onTogglePin, onToggleT
       <div className="ns-reader-top">
         <button type="button" className="btn btn-ghost btn-xs ns-back" onClick={onBack}>{t('trip.back')}</button>
         <div className="ns-reader-chips">
-          {note.pinned && <span className="ns-pinned-chip">📌 {t('trip.pinnedBadge')}</span>}
+          {note.pinned && <span className="ns-pinned-chip inline-icon" style={{ gap: 4 }}><PinIcon size={11} /><span>{t('trip.pinnedBadge')}</span></span>}
           {checklist.total > 0 && (
-            <span className={`ns-check-pill${checklist.done === checklist.total ? ' is-complete' : ''}`}>
-              ☑ {t('trip.tasksProgress', checklist)}
+            <span className={`ns-check-pill${checklist.done === checklist.total ? ' is-complete' : ''}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+              <CheckSquareIcon size={11} />
+              <span>{t('trip.tasksProgress', checklist)}</span>
             </span>
           )}
           {codeToast && <span className="ns-code-toast" role="status">{codeToast}</span>}
@@ -205,16 +207,18 @@ function NoteReader({ note, members = [], onBack, onEdit, onTogglePin, onToggleT
       {copyError && <div className="error" style={{ marginTop: 10 }} role="alert">{copyError}</div>}
 
       <div className="ns-reader-actions">
-        <button type="button" className="btn btn-ghost btn-xs" onClick={onEdit}>✏️ {t('common.edit')}</button>
+        <button type="button" className="btn btn-ghost btn-xs" onClick={onEdit}><PencilIcon size={12} /><span>{t('common.edit')}</span></button>
         <button type="button" className="btn btn-ghost btn-xs" onClick={copy}>
-          {copied ? t('trip.copied') : `📋 ${t('trip.copy')}`}
+          {copied ? <><CheckIcon size={12} /><span>{t('trip.copied')}</span></> : <><CopyIcon size={12} /><span>{t('trip.copy')}</span></>}
         </button>
         <button type="button" className="btn btn-ghost btn-xs" onClick={() => onTogglePin(note)}>
-          {note.pinned ? `📌 ${t('trip.unpin')}` : `📌 ${t('trip.pin')}`}
+          <PinIcon size={12} />
+          <span>{note.pinned ? t('trip.unpin') : t('trip.pin')}</span>
         </button>
         <span className="ns-flex" />
         <button type="button" className="btn btn-danger-outline btn-xs ns-delete-pill" onClick={() => onDelete(note)}>
-          🗑 {t('common.delete')}
+          <TrashIcon size={12} />
+          <span>{t('common.delete')}</span>
         </button>
       </div>
     </div>

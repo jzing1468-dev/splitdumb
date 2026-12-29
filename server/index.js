@@ -275,6 +275,7 @@ function sanitizeGroup(group, { isAdmin = false, canDelete = false, ownerUsernam
     default_lang: group.default_lang || 'zh',
     base_currency: group.base_currency || DEFAULT_CURRENCY,
     currency_mode: group.currency_mode === 'variable' ? 'variable' : 'fixed',
+    expenses_updated_at: normalizeDbTime(group.expenses_updated_at ?? null),
     last_activity_at: normalizeDbTime(group.last_activity_at || group.created_at),
     archived_at: normalizeDbTime(group.archived_at ?? null),
     is_archived: isGroupArchived(group),
@@ -743,7 +744,7 @@ app.get('/api/v1/groups/:code/audit', (req, res) => {
   if (!Number.isFinite(limit)) limit = 50;
   limit = Math.max(1, Math.min(200, limit));
   const log = allOnce(
-    'SELECT * FROM audit_log WHERE group_id = ? ORDER BY created_at DESC LIMIT ?',
+    'SELECT * FROM audit_log WHERE group_id = ? ORDER BY created_at DESC, id DESC LIMIT ?',
     group.id, limit
   );
   const parsed = log.map(entry => {
@@ -816,7 +817,10 @@ app.get('/api/v1/groups/:code', (req, res) => {
     ownerUsername: req.isAdmin ? getGroupOwnerUsername(group.id) : undefined,
   });
 
-  const members = allOnce('SELECT * FROM members WHERE group_id = ?', group.id);
+  const members = allOnce('SELECT * FROM members WHERE group_id = ?', group.id).map(m => ({
+    ...m,
+    expenses_done_at: normalizeDbTime(m.expenses_done_at ?? null),
+  }));
   const memberNameById = new Map(members.map(m => [m.id, m.name]));
 
   const expenses = allOnce(
@@ -886,7 +890,11 @@ app.get('/api/v1/groups/:code', (req, res) => {
     }
     list.push({ id: a.id, filename: a.filename, mimetype: a.mimetype, size: a.size, created_at: a.created_at });
   }
-  const settlements = settlementRows.map(s => ({ ...s, attachments: settleAttsById.get(s.id) || [] }));
+  const settlements = settlementRows.map(s => ({
+    ...s,
+    created_at: normalizeDbTime(s.created_at ?? null),
+    attachments: settleAttsById.get(s.id) || [],
+  }));
 
   // Notes via LEFT JOIN so notes whose author is gone still appear; author
   // name falls back live member > notes.author_name snapshot > 'Former member'.
@@ -1325,13 +1333,47 @@ app.patch('/api/v1/groups/:code/members/:id', asyncRoute(async (req, res) => {
     const updated = transaction(() => {
       runOnce(`UPDATE members SET ${updates.join(', ')} WHERE id = ?`, ...values, req.params.id);
       auditLog(req, 'update', 'member', req.params.id, changes);
-      return getOnce('SELECT * FROM members WHERE id = ?', req.params.id);
+      const row = getOnce('SELECT * FROM members WHERE id = ?', req.params.id);
+      return { ...row, expenses_done_at: normalizeDbTime(row.expenses_done_at ?? null) };
     });
     res.json(updated);
   } catch (err) {
     if (isBusyError(err)) return res.status(503).json({ error: BUSY_ERROR_MSG });
     console.error(err);
     res.status(500).json({ error: 'Failed to update member' });
+  }
+}));
+
+// Toggle per-member "done adding expenses" readiness flag (high-trust: any in-group member or admin)
+app.patch('/api/v1/groups/:code/members/:id/expenses-done', asyncRoute(async (req, res) => {
+  const group = req.group || getGroupByCode(req.params.code);
+  if (!group) return res.status(404).json({ error: 'Group not found' });
+  const auth = await requireActorOrAdmin(req, group);
+  if (!auth.ok) return res.status(401).json({ error: auth.error });
+  const member = getOnce('SELECT * FROM members WHERE id = ? AND group_id = ?', req.params.id, group.id);
+  if (!member) return res.status(404).json({ error: 'Member not found' });
+
+  const { done } = req.body || {};
+  if (typeof done !== 'boolean') {
+    return res.status(400).json({ error: 'done must be a boolean' });
+  }
+
+  try {
+    const updated = transaction(() => {
+      if (!done && !member.expenses_done_at) {
+        return { ...member, expenses_done_at: null };
+      }
+      const nextVal = done ? new Date().toISOString() : null;
+      runOnce('UPDATE members SET expenses_done_at = ? WHERE id = ? AND group_id = ?', nextVal, member.id, group.id);
+      auditLog(req, done ? 'expenses_done' : 'expenses_undone', 'member', member.id, { name: member.name, done });
+      const row = getOnce('SELECT * FROM members WHERE id = ?', member.id);
+      return { ...row, expenses_done_at: normalizeDbTime(row.expenses_done_at ?? null) };
+    });
+    res.json(updated);
+  } catch (err) {
+    if (isBusyError(err)) return res.status(503).json({ error: BUSY_ERROR_MSG });
+    console.error(err);
+    res.status(500).json({ error: 'Failed to update member readiness' });
   }
 }));
 
@@ -1373,7 +1415,7 @@ app.delete('/api/v1/groups/:code/members/:id', asyncRoute(async (req, res) => {
         member.name, now, req.params.id, group.id
       );
       // Remove member's splits
-      runOnce('DELETE FROM splits WHERE member_id = ?', req.params.id);
+      const removedSplits = runOnce('DELETE FROM splits WHERE member_id = ?', req.params.id);
       // Remove expenses where this member was the payer
       const solePayerExpenses = allOnce('SELECT id FROM expenses WHERE payer_id = ? AND group_id = ?', req.params.id, group.id);
       solePayerExpenses.forEach(e => {
@@ -1381,6 +1423,9 @@ app.delete('/api/v1/groups/:code/members/:id', asyncRoute(async (req, res) => {
         runOnce('DELETE FROM splits WHERE expense_id = ?', e.id);
         runOnce('DELETE FROM expenses WHERE id = ?', e.id);
       });
+      if (removedSplits.changes > 0 || solePayerExpenses.length > 0) {
+        runOnce('UPDATE groups SET expenses_updated_at = ? WHERE id = ?', now, group.id);
+      }
       // Remove settlements involving this member (and their evidence attachments)
       const memberSettlements = allOnce(
         'SELECT id FROM settlements WHERE (from_id = ? OR to_id = ?) AND group_id = ?',
@@ -1585,7 +1630,11 @@ app.post('/api/v1/groups/:code/expenses', asyncRoute(async (req, res) => {
   if (!group) return res.status(404).json({ error: 'Group not found' });
   const auth = await requireActorOrAdmin(req, group);
   if (!auth.ok) return res.status(401).json({ error: auth.error });
-  const { description, amount, currency, original_amount, exchange_rate, payer_id, split_type, split_among, exact_amounts, percentages, shares: sharesInput, nights: nightsInput, nights_mode, calc_method: calcMethod, num_nights, date, date_range_start, date_range_end, created_by, category, notes, payers, itemized, head_subgroup_ids } = req.body;
+  const { description, amount, currency, original_amount, exchange_rate, payer_id, split_type, split_among, exact_amounts, percentages, shares: sharesInput, nights: nightsInput, nights_mode, calc_method: calcMethod, num_nights, date, date_range_start, date_range_end, created_by, category, notes, payers, itemized, head_subgroup_ids, clear_actor_done } = req.body;
+
+  if (clear_actor_done !== undefined && typeof clear_actor_done !== 'boolean') {
+    return res.status(400).json({ error: 'clear_actor_done must be a boolean' });
+  }
 
   if (typeof description !== 'string' || description.trim().length === 0) return res.status(400).json({ error: 'Description is required' });
   if (description.trim().length > MAX_EXPENSE_DESCRIPTION_LEN) return res.status(400).json({ error: `Description must be at most ${MAX_EXPENSE_DESCRIPTION_LEN} characters` });
@@ -1699,12 +1748,27 @@ app.post('/api/v1/groups/:code/expenses', asyncRoute(async (req, res) => {
         })
       : null;
     const created = transaction(() => {
+      const nowIso = new Date().toISOString();
       runOnce(
         'INSERT INTO expenses (id, group_id, description, amount, payer_id, split_type, date, created_by, date_range_start, date_range_end, nights_data, category, notes, payers_data, shares_data, itemized_data, subgroup_data, currency, original_amount, exchange_rate) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
         id, group.id, description.trim(), roundedAmount, payer_id, type, expenseDate, created_by || null, drStart, drEnd, nightsDataJson, category || null, safeNotes, payersDataJson, sharesDataJson, itemizedDataJson, subgroupDataJson, resolvedMoney.currency, resolvedMoney.original_amount, resolvedMoney.exchange_rate
       );
       for (const [mid, share] of Object.entries(shares)) {
         runOnce('INSERT INTO splits (expense_id, member_id, share) VALUES (?, ?, ?)', id, mid, share);
+      }
+      runOnce('UPDATE groups SET expenses_updated_at = ? WHERE id = ?', nowIso, group.id);
+      if (clear_actor_done === true && req.actorId && memberIds.has(req.actorId)) {
+        const cleared = runOnce(
+          'UPDATE members SET expenses_done_at = NULL WHERE id = ? AND group_id = ? AND expenses_done_at IS NOT NULL',
+          req.actorId, group.id
+        );
+        if (cleared.changes > 0) {
+          auditLog(req, 'expenses_undone', 'member', req.actorId, {
+            name: memberNameById.get(req.actorId) || '',
+            done: false,
+            reason: 'new_expense',
+          });
+        }
       }
       const payerName = memberNameById.get(payer_id) || 'unknown';
       auditLog(req, 'create', 'expense', id, {
@@ -1797,7 +1861,6 @@ app.patch('/api/v1/groups/:code/expenses/:id', asyncRoute(async (req, res) => {
     values.push(date);
   }
   if (category !== undefined) {
-    const CATEGORIES = ['groceries', 'dining', 'transport', 'accommodation', 'entertainment', 'utilities', 'health'];
     if (category && !CATEGORIES.includes(category)) {
       return res.status(400).json({ error: `Invalid category: ${category}` });
     }
@@ -1809,17 +1872,38 @@ app.patch('/api/v1/groups/:code/expenses/:id', asyncRoute(async (req, res) => {
     values.push(notes ? notes.substring(0, 500) : null);
   }
 
-  // If amount, currency, split_type, or split_among changed, recalculate splits
+  // Snapshot pre-edit financial state for accurate balanceAffected diffing
+  const existingSplitRows = allOnce('SELECT member_id, share FROM splits WHERE expense_id = ?', expense.id);
+  const prevSplitsMap = {};
+  for (const s of existingSplitRows) prevSplitsMap[s.member_id] = Number(s.share);
+  const canonicalPayers = (raw) => {
+    if (!raw) return null;
+    let arr = raw;
+    if (typeof raw === 'string') {
+      try { arr = JSON.parse(raw); } catch { return null; }
+    }
+    if (!Array.isArray(arr) || arr.length === 0) return null;
+    const norm = arr
+      .filter(p => p && p.member_id)
+      .map(p => [String(p.member_id), Math.round((Number(p.amount) || 0) * 100)])
+      .sort((a, b) => a[0].localeCompare(b[0]));
+    return norm.length > 0 ? JSON.stringify(norm) : null;
+  };
+  const prevPayersCanonical = canonicalPayers(expense.payers_data);
+  const roundedAmount = Math.round(newAmount * 100) / 100;
+
+  // If amount, currency, split_type, split_among, or nights params changed, recalculate splits
   const newType = split_type || expense.split_type;
   const members = allOnce('SELECT id, name FROM members WHERE group_id = ?', group.id);
   const memberNameById = new Map(members.map(m => [m.id, m.name]));
   const memberIds = new Set(memberNameById.keys());
 
-  let needsResplit = split_type || currencyTouched || split_among || sharesInput || exact_amounts || percentages || nightsInput || nights_mode || calcMethod || itemized || head_subgroup_ids !== undefined;
+  let needsResplit = split_type || currencyTouched || split_among || sharesInput || exact_amounts || percentages || nightsInput || nights_mode || calcMethod || itemized || date_range_start !== undefined || date_range_end !== undefined || num_nights !== undefined || head_subgroup_ids !== undefined;
   let resolvedSplits = null;
   let nightsDataJson = null;
   let drStart = null;
   let drEnd = null;
+  let finalPayersData = expense.payers_data;
 
   if (needsResplit) {
     let storedSubgroupMeta = null;
@@ -1834,6 +1918,29 @@ app.patch('/api/v1/groups/:code/expenses/:id', asyncRoute(async (req, res) => {
     if (effectiveSharesInput === undefined && newType === 'shares' && expense.shares_data) {
       try { effectiveSharesInput = JSON.parse(expense.shares_data); } catch {}
     }
+    let effectiveNightsInput = nightsInput;
+    let effectiveNightsMode = nights_mode;
+    let effectiveCalcMethod = calcMethod;
+    let effectiveNumNights = num_nights;
+    if (newType === 'nights' && expense.nights_data) {
+      try {
+        const parsedNights = JSON.parse(expense.nights_data);
+        if (parsedNights && typeof parsedNights === 'object') {
+          if (effectiveNightsInput === undefined) {
+            const extracted = {};
+            for (const [k, v] of Object.entries(parsedNights)) {
+              if (!k.startsWith('_')) extracted[k] = v;
+            }
+            effectiveNightsInput = extracted;
+          }
+          if (effectiveNightsMode === undefined && parsedNights._mode) effectiveNightsMode = parsedNights._mode;
+          if (effectiveCalcMethod === undefined && parsedNights._calc) effectiveCalcMethod = parsedNights._calc;
+          if (effectiveNumNights === undefined && parsedNights._num_nights !== undefined) effectiveNumNights = parsedNights._num_nights;
+        }
+      } catch {}
+    }
+    const effectiveDateRangeStart = date_range_start !== undefined ? date_range_start : expense.date_range_start;
+    const effectiveDateRangeEnd = date_range_end !== undefined ? date_range_end : expense.date_range_end;
     const effectiveHeadSubgroupIds = head_subgroup_ids !== undefined
       ? head_subgroup_ids
       : (Array.isArray(storedSubgroupMeta?.head_subgroup_ids) ? storedSubgroupMeta.head_subgroup_ids : []);
@@ -1848,20 +1955,18 @@ app.patch('/api/v1/groups/:code/expenses/:id', asyncRoute(async (req, res) => {
     } else if (head_subgroup_ids === undefined && Array.isArray(storedSubgroupMeta?.raw_members) && storedSubgroupMeta.raw_members.length > 0) {
       splitMemberIds = storedSubgroupMeta.raw_members.filter(mid => memberIds.has(mid));
     } else {
-      const existingSplits = allOnce('SELECT member_id FROM splits WHERE expense_id = ?', expense.id);
-      splitMemberIds = existingSplits.map(s => s.member_id);
+      splitMemberIds = existingSplitRows.map(s => s.member_id);
     }
     if (splitMemberIds.length === 0) return res.status(400).json({ error: 'At least one person must be in the split' });
 
-    const roundedAmount = Math.round(newAmount * 100) / 100;
     const { shares: rawSplits, error: splitError } = calculateSplits(newType, roundedAmount, splitMemberIds, {
       sharesInput: effectiveSharesInput,
-      nightsInput,
-      nightsMode: nights_mode,
-      dateRangeStart: date_range_start || expense.date_range_start,
-      dateRangeEnd: date_range_end || expense.date_range_end,
-      numNights: num_nights,
-      calcMethod: calcMethod,
+      nightsInput: effectiveNightsInput,
+      nightsMode: effectiveNightsMode,
+      dateRangeStart: effectiveDateRangeStart,
+      dateRangeEnd: effectiveDateRangeEnd,
+      numNights: effectiveNumNights,
+      calcMethod: effectiveCalcMethod,
       exactAmounts: exact_amounts,
       percentages,
       itemizedInput: effectiveItemized,
@@ -1877,12 +1982,12 @@ app.patch('/api/v1/groups/:code/expenses/:id', asyncRoute(async (req, res) => {
 
     // Handle nights-specific columns
     if (newType === 'nights') {
-      const nightData = buildNightsData(nightsInput, {
-        nightsMode: nights_mode,
-        dateRangeStart: date_range_start || expense.date_range_start,
-        dateRangeEnd: date_range_end || expense.date_range_end,
-        numNights: num_nights,
-        calcMethod: calcMethod,
+      const nightData = buildNightsData(effectiveNightsInput || {}, {
+        nightsMode: effectiveNightsMode,
+        dateRangeStart: effectiveDateRangeStart,
+        dateRangeEnd: effectiveDateRangeEnd,
+        numNights: effectiveNumNights,
+        calcMethod: effectiveCalcMethod,
       });
       nightsDataJson = nightData.json;
       drStart = nightData.drStart;
@@ -1902,62 +2007,19 @@ app.patch('/api/v1/groups/:code/expenses/:id', asyncRoute(async (req, res) => {
       values.push(null);
     }
 
-    // Handle payers_data
-    if (payers !== undefined) {
-      if (payers && payers.length > 0) {
-        if (!Array.isArray(payers)) return res.status(400).json({ error: 'payers must be an array' });
-        let payerSum = 0;
-        for (const p of payers) {
-          if (!p || !memberIds.has(p.member_id)) return res.status(400).json({ error: 'Each payer must be a group member' });
-          const pa = Number(p.amount);
-          if (!Number.isFinite(pa) || pa <= 0) return res.status(400).json({ error: 'Each payer must have an amount greater than 0' });
-          payerSum += pa;
-        }
-        if (Math.abs(payerSum - roundedAmount) > 0.01) {
-          return res.status(400).json({ error: `Payer amounts must sum to ${formatMoney(roundedAmount, group.base_currency || DEFAULT_CURRENCY)}` });
-        }
-      }
-      updates.push('payers_data = ?');
-      values.push(payers && payers.length > 0 ? JSON.stringify(payers) : null);
-    } else if (Math.abs(roundedAmount - expense.amount) > 0.005 && expense.payers_data) {
-      try {
-        const oldPayers = JSON.parse(expense.payers_data);
-        if (Array.isArray(oldPayers) && oldPayers.length > 0) {
-          const oldSum = oldPayers.reduce((s, p) => s + (Number(p.amount) || 0), 0);
-          if (oldSum > 0) {
-            const rescaled = oldPayers.map(p => ({
-              member_id: p.member_id,
-              amount: Math.round(((Number(p.amount) || 0) / oldSum) * roundedAmount * 100) / 100,
-            }));
-            const newSum = rescaled.reduce((s, p) => s + p.amount, 0);
-            const remCents = Math.round((roundedAmount - newSum) * 100);
-            if (remCents !== 0) {
-              let maxIdx = 0;
-              for (let i = 1; i < rescaled.length; i++) {
-                if (rescaled[i].amount > rescaled[maxIdx].amount) maxIdx = i;
-              }
-              rescaled[maxIdx].amount = Math.round((rescaled[maxIdx].amount + remCents / 100) * 100) / 100;
-            }
-            updates.push('payers_data = ?');
-            values.push(JSON.stringify(rescaled));
-          }
-        }
-      } catch {}
-    }
-
     // Handle shares_data
-    if (newType === 'shares' && sharesInput) {
+    if (newType === 'shares' && effectiveSharesInput) {
       updates.push('shares_data = ?');
-      values.push(JSON.stringify(sharesInput));
+      values.push(JSON.stringify(effectiveSharesInput));
     } else if (newType !== 'shares') {
       updates.push('shares_data = ?');
       values.push(null);
     }
 
     // Handle itemized_data
-    if (newType === 'itemized' && itemized) {
+    if (newType === 'itemized' && effectiveItemized) {
       updates.push('itemized_data = ?');
-      values.push(JSON.stringify(itemized));
+      values.push(JSON.stringify(effectiveItemized));
     } else if (newType !== 'itemized') {
       updates.push('itemized_data = ?');
       values.push(null);
@@ -1977,6 +2039,62 @@ app.patch('/api/v1/groups/:code/expenses/:id', asyncRoute(async (req, res) => {
     }
   }
 
+  // Handle payers_data even when needsResplit is false (e.g. standalone { payers } or switching back to single-payer)
+  if (payers !== undefined) {
+    if (payers !== null && !Array.isArray(payers)) {
+      return res.status(400).json({ error: 'payers must be an array' });
+    }
+    if (Array.isArray(payers) && payers.length > 0) {
+      let payerSum = 0;
+      for (const p of payers) {
+        if (!p || !memberIds.has(p.member_id)) return res.status(400).json({ error: 'Each payer must be a group member' });
+        const pa = Number(p.amount);
+        if (!Number.isFinite(pa) || pa <= 0) return res.status(400).json({ error: 'Each payer must have an amount greater than 0' });
+        payerSum += pa;
+      }
+      if (Math.abs(payerSum - roundedAmount) > 0.01) {
+        return res.status(400).json({ error: `Payer amounts must sum to ${formatMoney(roundedAmount, group.base_currency || DEFAULT_CURRENCY)}` });
+      }
+    }
+    finalPayersData = Array.isArray(payers) && payers.length > 0 ? JSON.stringify(payers) : null;
+    updates.push('payers_data = ?');
+    values.push(finalPayersData);
+  } else if (needsResplit && Math.abs(roundedAmount - expense.amount) > 0.005 && expense.payers_data) {
+    try {
+      const oldPayers = JSON.parse(expense.payers_data);
+      if (Array.isArray(oldPayers) && oldPayers.length > 0) {
+        const oldSum = oldPayers.reduce((s, p) => s + (Number(p.amount) || 0), 0);
+        if (oldSum > 0) {
+          const rescaled = oldPayers.map(p => ({
+            member_id: p.member_id,
+            amount: Math.round(((Number(p.amount) || 0) / oldSum) * roundedAmount * 100) / 100,
+          }));
+          const newSum = rescaled.reduce((s, p) => s + p.amount, 0);
+          const remCents = Math.round((roundedAmount - newSum) * 100);
+          if (remCents !== 0) {
+            let maxIdx = 0;
+            for (let i = 1; i < rescaled.length; i++) {
+              if (rescaled[i].amount > rescaled[maxIdx].amount) maxIdx = i;
+            }
+            rescaled[maxIdx].amount = Math.round((rescaled[maxIdx].amount + remCents / 100) * 100) / 100;
+          }
+          finalPayersData = JSON.stringify(rescaled);
+          updates.push('payers_data = ?');
+          values.push(finalPayersData);
+        }
+      }
+    } catch {}
+  }
+
+  const nextPayerId = payer_id !== undefined ? payer_id : expense.payer_id;
+  const amountChanged = Math.abs(Number(newAmount) - Number(expense.amount)) > 0.005;
+  const payerChanged = nextPayerId !== expense.payer_id;
+  const payersChanged = canonicalPayers(finalPayersData) !== prevPayersCanonical;
+  const splitsChanged = Boolean(resolvedSplits) && (
+    Object.keys(resolvedSplits).length !== Object.keys(prevSplitsMap).length ||
+    Object.entries(resolvedSplits).some(([mid, sh]) => !Number.isFinite(prevSplitsMap[mid]) || Math.abs(prevSplitsMap[mid] - Number(sh)) > 0.005)
+  );
+  const balanceAffected = amountChanged || payerChanged || payersChanged || splitsChanged;
   let result;
   try {
     result = transaction(() => {
@@ -1988,6 +2106,9 @@ app.patch('/api/v1/groups/:code/expenses/:id', asyncRoute(async (req, res) => {
         for (const [mid, share] of Object.entries(resolvedSplits)) {
           runOnce('INSERT INTO splits (expense_id, member_id, share) VALUES (?, ?, ?)', expense.id, mid, share);
         }
+      }
+      if (balanceAffected) {
+        runOnce('UPDATE groups SET expenses_updated_at = ? WHERE id = ?', new Date().toISOString(), group.id);
       }
       const prevPayerName = memberNameById.get(expense.payer_id) || null;
       const nextPayerId = req.body.payer_id || expense.payer_id;
@@ -2027,6 +2148,7 @@ app.delete('/api/v1/groups/:code/expenses/:id', asyncRoute(async (req, res) => {
     runOnce('DELETE FROM expenses WHERE id = ?', req.params.id);
     // Delete associated attachments safely within UPLOAD_DIR after commit
     deleteAttachmentsForExpense(req.params.id, filesToUnlink);
+    runOnce('UPDATE groups SET expenses_updated_at = ? WHERE id = ?', new Date().toISOString(), group.id);
     auditLog(req, 'delete', 'expense', req.params.id, expense);
   });
   unlinkFilesBestEffort(filesToUnlink);
@@ -2202,11 +2324,12 @@ app.post('/api/v1/groups/:code/settlements', asyncRoute(async (req, res) => {
 
   const id = uuidv4();
   const roundedBaseAmt = Math.round(amount * 100) / 100;
+  const createdAt = new Date().toISOString();
   try {
     const settlement = transaction(() => {
       runOnce(
-        'INSERT INTO settlements (id, group_id, from_id, to_id, amount, settled_currency, settled_amount, exchange_rate) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-        id, group.id, from_id, to_id, roundedBaseAmt, resolvedSettledCurrency, resolvedSettledAmount, resolvedSettledRate
+        'INSERT INTO settlements (id, group_id, from_id, to_id, amount, settled_currency, settled_amount, exchange_rate, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        id, group.id, from_id, to_id, roundedBaseAmt, resolvedSettledCurrency, resolvedSettledAmount, resolvedSettledRate, createdAt
       );
       auditLog(req, 'create', 'settlement', id, {
         from: fromMember.name,
@@ -2214,10 +2337,11 @@ app.post('/api/v1/groups/:code/settlements', asyncRoute(async (req, res) => {
         amount: roundedBaseAmt,
         ...(resolvedSettledCurrency ? { settled_currency: resolvedSettledCurrency, settled_amount: resolvedSettledAmount, exchange_rate: resolvedSettledRate } : {}),
       });
-      return getOnce(
+      const row = getOnce(
         'SELECT s.*, m1.name as from_name, m2.name as to_name FROM settlements s JOIN members m1 ON s.from_id = m1.id JOIN members m2 ON s.to_id = m2.id WHERE s.id = ?',
         id
       );
+      return { ...row, created_at: normalizeDbTime(row.created_at ?? null) };
     });
     res.status(201).json(settlement);
   } catch (err) {
@@ -2271,10 +2395,11 @@ app.patch('/api/v1/groups/:code/settlements/:id', asyncRoute(async (req, res) =>
     const toName = getOnce('SELECT name FROM members WHERE id = ?', settlement.to_id)?.name || '?';
     const auditAction = status === 'pending' && settlement.status === 'confirmed' ? 'unconfirmed' : status;
     auditLog(req, auditAction, 'settlement', req.params.id, { from: fromName, to: toName, amount: settlement.amount, previous_status: settlement.status, status });
-    return getOnce(
+    const row = getOnce(
       'SELECT s.*, m1.name as from_name, m2.name as to_name FROM settlements s JOIN members m1 ON s.from_id = m1.id JOIN members m2 ON s.to_id = m2.id WHERE s.id = ?',
       req.params.id
     );
+    return row ? { ...row, created_at: normalizeDbTime(row.created_at ?? null) } : row;
   });
   res.json(updated);
 }));

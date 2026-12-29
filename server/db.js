@@ -29,6 +29,7 @@ const SCHEMA = `
     default_lang TEXT NOT NULL DEFAULT 'zh',
     base_currency TEXT NOT NULL DEFAULT 'USD',
     currency_mode TEXT NOT NULL DEFAULT 'fixed',
+    expenses_updated_at TEXT,
     last_activity_at TEXT,
     archived_at TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -39,6 +40,7 @@ const SCHEMA = `
     group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
     name TEXT NOT NULL,
     color TEXT NOT NULL,
+    expenses_done_at TEXT,
     joined_at TEXT NOT NULL DEFAULT (datetime('now')),
     UNIQUE(group_id, name)
   );
@@ -390,6 +392,17 @@ async function init() {
   safeAlter('ALTER TABLE settlements ADD COLUMN exchange_rate REAL');
   safeAlter('ALTER TABLE members ADD COLUMN venmo_link TEXT');
   safeAlter('ALTER TABLE members ADD COLUMN zelle_handle TEXT');
+  safeAlter('ALTER TABLE groups ADD COLUMN expenses_updated_at TEXT');
+  safeAlter('ALTER TABLE members ADD COLUMN expenses_done_at TEXT');
+  {
+    const updInfo = db.prepare(`
+      UPDATE groups
+      SET expenses_updated_at = (SELECT MAX(e.created_at) FROM expenses e WHERE e.group_id = groups.id)
+      WHERE expenses_updated_at IS NULL
+        AND EXISTS (SELECT 1 FROM expenses e WHERE e.group_id = groups.id)
+    `).run();
+    if (Number(updInfo.changes) > 0) markDirty();
+  }
 
   // Legacy cleanup: clear deprecated items_data column if present
   try {

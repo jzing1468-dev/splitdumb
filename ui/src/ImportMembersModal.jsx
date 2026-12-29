@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
+import { CloseIcon } from './Icons';
 import { useI18n } from './i18n';
 
 const MAX_GROUP_MEMBERS = 100;
@@ -258,7 +259,7 @@ function ImportMembersModal({ members = [], adapter, onClose, onImported }) {
             disabled={busy}
             aria-label="Close"
           >
-            ✕
+            <CloseIcon size={16} />
           </button>
         </div>
 

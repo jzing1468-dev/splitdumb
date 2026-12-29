@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { api } from '../api';
-import { useI18n } from '@splitdumb/ui';
+import { useI18n, BrandMarkIcon, ArchiveIcon, LinkIcon, AlertTriangleIcon } from '@splitdumb/ui';
 
 function Join() {
   const { t } = useI18n();
@@ -67,7 +67,7 @@ function Join() {
       <div className="card" style={{ textAlign: 'center', padding: '28px 22px' }}>
         {effectiveStatus === 'valid' && (
           <>
-            <div style={{ fontSize: '2rem', marginBottom: 10 }}>💸</div>
+            <div className="icon-badge is-brand"><BrandMarkIcon size={26} /></div>
             <h2 style={{ margin: '0 0 8px', fontSize: '1.15rem' }}>{t('join.invitedTitle')}</h2>
             <p style={{ color: 'var(--text-dim)', fontSize: '0.88rem', margin: '0 0 20px', lineHeight: 1.5 }}>
               {t('join.invitedSub')}
@@ -81,7 +81,7 @@ function Join() {
 
         {effectiveStatus === 'archived' && (
           <>
-            <div style={{ fontSize: '2rem', marginBottom: 10 }}>📦</div>
+            <div className="icon-badge is-round is-amber"><ArchiveIcon size={22} /></div>
             <h2 style={{ margin: '0 0 8px', fontSize: '1.15rem' }}>{t('join.archivedTitle')}</h2>
             <p style={{ color: 'var(--text-dim)', fontSize: '0.88rem', margin: '0 0 20px', lineHeight: 1.5 }}>
               {t('join.archivedSub')}
@@ -92,7 +92,7 @@ function Join() {
 
         {effectiveStatus === 'invalid' && (
           <>
-            <div style={{ fontSize: '2rem', marginBottom: 10 }}>🔗</div>
+            <div className="icon-badge is-round is-slate"><LinkIcon size={22} /></div>
             <h2 style={{ margin: '0 0 8px', fontSize: '1.15rem' }}>{t('join.invalidTitle')}</h2>
             <p style={{ color: 'var(--text-dim)', fontSize: '0.88rem', margin: '0 0 20px', lineHeight: 1.5 }}>
               {t('join.invalidSub')}
@@ -103,7 +103,7 @@ function Join() {
 
         {effectiveStatus === 'error' && (
           <>
-            <div style={{ fontSize: '2rem', marginBottom: 10 }}>⚠️</div>
+            <div className="icon-badge is-round is-amber"><AlertTriangleIcon size={22} /></div>
             <h2 style={{ margin: '0 0 8px', fontSize: '1.15rem' }}>{t('join.errorTitle')}</h2>
             <p style={{ color: 'var(--text-dim)', fontSize: '0.88rem', margin: '0 0 20px' }}>{errorMsg}</p>
             <Link to="/splitdumb/" className="btn btn-secondary">{t('common.backHome')}</Link>

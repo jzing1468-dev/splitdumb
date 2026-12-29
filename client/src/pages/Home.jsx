@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { api, removeRecentGroup, AUTH_SERVICE } from '../api';
-import { useI18n } from '@splitdumb/ui';
+import { useI18n, BrandMarkIcon, LockIcon } from '@splitdumb/ui';
 import { CURRENCIES, DEFAULT_CURRENCY } from '@splitdumb/core/currencies';
 
 function Home() {
@@ -66,7 +66,7 @@ function Home() {
   return (
     <div style={{ padding: 0 }}>
       <div className="hero">
-        <span className="hero-icon">💸</span>
+        <span className="icon-badge is-brand hero-brand-badge"><BrandMarkIcon size={28} /></span>
         <h1 className="hero-title">SplitDumb</h1>
         <p className="hero-sub">{t('home.subtitle')}</p>
       </div>
@@ -160,8 +160,10 @@ function Home() {
       {!isAdmin && authChecked && (
         <div style={{ textAlign: 'center', padding: '28px 24px' }}>
           <a href={`${AUTH_SERVICE}/login?from=${encodeURIComponent(window.location.origin + '/splitdumb/')}`}
+            className="inline-icon"
             style={{ color: 'var(--text-dim)', fontSize: '0.78rem', textDecoration: 'none' }}>
-            {t('home.adminLogin')}
+            <LockIcon size={13} />
+            <span>{t('home.adminLogin')}</span>
           </a>
         </div>
       )}

@@ -2,6 +2,7 @@ import { useState, useMemo, useRef, useEffect } from 'react';
 import { calculateSimplifiedDebts } from '@splitdumb/core/debts';
 import { DEFAULT_CURRENCY, getCurrencySymbol } from '@splitdumb/core/currencies';
 import { useI18n } from './i18n';
+import { BarChartIcon, FilledCheckCircleIcon } from './Icons';
 
 const ZERO_DEC = new Set(['JPY', 'KRW', 'VND', 'IDR']);
 const makeFmt = (currency = DEFAULT_CURRENCY) => (n) => {
@@ -311,7 +312,7 @@ export default function MoneyFlowAudit({
   if (!expenses || expenses.length === 0) {
     return (
       <div className="card" style={{ textAlign: 'center', padding: '28px 16px' }}>
-        <div style={{ fontSize: '1.6rem', marginBottom: 6 }}>📊</div>
+        <div className="icon-badge is-round is-slate"><BarChartIcon size={20} /></div>
         <div style={{ fontWeight: 600, fontSize: '0.92rem' }}>{t('gp.flowEmptyTitle')}</div>
         <div style={{ fontSize: '0.8rem', color: 'var(--text-dim)', marginTop: 4 }}>{t('gp.flowEmptySub')}</div>
       </div>
@@ -361,13 +362,13 @@ export default function MoneyFlowAudit({
           )}
           {(mode === 'audit' || mode === 'remaining') && computed.pending.length > 0 && (
             <span className="mfa-legend-item">
-              <span className="mfa-swatch-dashed" style={{ borderColor: 'var(--amber)' }} />
+              <span className="mfa-swatch-dashed" style={{ borderColor: 'var(--mfa-amber-pill)' }} />
               {t('gp.flowLegendPending', { count: computed.pending.length })}
             </span>
           )}
           {(mode === 'audit' || mode === 'remaining') && computed.disputed.length > 0 && (
             <span className="mfa-legend-item">
-              <span className="mfa-swatch-dashed" style={{ borderColor: '#d97706' }} />
+              <span className="mfa-swatch-dashed" style={{ borderColor: 'var(--mfa-disputed-pill)' }} />
               {t('gp.flowLegendDisputed', { count: computed.disputed.length })}
             </span>
           )}
@@ -388,7 +389,7 @@ export default function MoneyFlowAudit({
 
         {layout.renderedLinks.length === 0 ? (
           <div className="all-settled" style={{ padding: '22px 12px', margin: 0 }}>
-            <span className="icon">🎉</span>
+            <span className="icon-badge is-round is-green"><FilledCheckCircleIcon size={24} /></span>
             <h3>{t('gp.allSettledTitle')}</h3>
             <p>{t('gp.flowNoOpenHint')}</p>
           </div>
@@ -418,21 +419,25 @@ export default function MoneyFlowAudit({
                 let dash;
                 let opacity = dimmed ? 0.10 : (isHit ? 0.85 : 0.40);
                 if (l.kind === 'owed') { color = 'var(--red)'; opacity = dimmed ? 0.14 : 0.88; }
-                else if (l.kind === 'pending') { color = 'var(--amber)'; dash = '5 3'; opacity = dimmed ? 0.14 : 0.88; }
-                else if (l.kind === 'disputed') { color = '#d97706'; dash = '6 4'; opacity = dimmed ? 0.14 : 0.92; }
+                else if (l.kind === 'pending') { color = 'var(--mfa-amber-pill)'; dash = '5 3'; opacity = dimmed ? 0.14 : 0.88; }
+                else if (l.kind === 'disputed') { color = 'var(--mfa-disputed-pill)'; dash = '6 4'; opacity = dimmed ? 0.14 : 0.92; }
                 else if (l.kind === 'planned') { color = 'var(--primary)'; opacity = dimmed ? 0.12 : 0.46; }
 
                 const showPill = l.kind === 'owed' || l.kind === 'pending' || l.kind === 'disputed'
                   || isHit || layout.renderedLinks.length <= 4;
-                const tag = l.kind === 'disputed'
-                  ? `⚠ ${fmt(l.amount)}`
+                const hasIcon = l.kind === 'disputed' || l.kind === 'pending';
+                const tag = fmt(l.amount);
+                const pillBg = l.kind === 'owed'
+                  ? 'var(--mfa-red-pill)'
                   : l.kind === 'pending'
-                    ? `🕒 ${fmt(l.amount)}`
-                    : l.kind === 'owed'
-                      ? `${fmt(l.amount)}`
-                      : fmt(l.amount);
-                const pillBg = l.kind === 'owed' ? 'var(--red)' : (l.kind === 'pending' || l.kind === 'disputed') ? 'var(--amber)' : l.kind === 'planned' ? 'var(--primary)' : 'var(--green)';
-                const tw = Math.max(48, tag.length * 6.5 + 14);
+                    ? 'var(--mfa-amber-pill)'
+                    : l.kind === 'disputed'
+                      ? 'var(--mfa-disputed-pill)'
+                      : l.kind === 'planned'
+                        ? 'var(--primary)'
+                        : 'var(--mfa-green-pill)';
+                const pillFg = l.kind === 'planned' ? 'var(--primary-fg)' : 'var(--mfa-pill-fg)';
+                const tw = Math.max(48, tag.length * 6.5 + 14 + (hasIcon ? 14 : 0));
 
                 return (
                   <g key={`${l.kind}-${l.origIdx}`}>
@@ -449,7 +454,20 @@ export default function MoneyFlowAudit({
                     {showPill && !dimmed && (
                       <g style={{ pointerEvents: 'none' }}>
                         <rect x={l.mx - tw / 2} y={l.my - 10} width={tw} height="20" rx="10" fill={pillBg} />
-                        <text x={l.mx} y={l.my + 3.5} textAnchor="middle" fill="#fff" fontSize="10" fontWeight="700">
+                        {l.kind === 'disputed' && (
+                          <g transform={`translate(${l.mx - tw / 2 + 6}, ${l.my - 5}) scale(${10 / 24})`} fill="none" stroke={pillFg} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z" />
+                            <path d="M12 9v4" />
+                            <path d="M12 17h.01" />
+                          </g>
+                        )}
+                        {l.kind === 'pending' && (
+                          <g transform={`translate(${l.mx - tw / 2 + 6}, ${l.my - 5}) scale(${10 / 24})`} fill="none" stroke={pillFg} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                            <circle cx="12" cy="12" r="9.5" />
+                            <path d="M12 7v5l3 2" />
+                          </g>
+                        )}
+                        <text x={hasIcon ? l.mx + 6 : l.mx} y={l.my + 3.5} textAnchor="middle" fill={pillFg} fontSize="10" fontWeight="700">
                           {tag}
                         </text>
                       </g>
@@ -477,12 +495,27 @@ export default function MoneyFlowAudit({
                   const lx = side === 'left' ? x - 7 : x + layout.colW + 7;
                   const anchor = side === 'left' ? 'end' : 'start';
                   const isActor = actor?.id === id;
-                  const nameLabel = (m.name.length > (layout.isNarrow ? 8 : 13) ? m.name.slice(0, layout.isNarrow ? 7 : 12) + '…' : m.name) + (isActor ? ' ★' : '');
+                  const isSettledNode = mode !== 'pre' && Math.abs(st.postNet) < 0.01;
+                  const maxLabelUnits = layout.isNarrow ? 8.5 : 13;
+                  const clipLabel = (str) => {
+                    const s = String(str || '');
+                    let units = 0;
+                    let out = '';
+                    for (const ch of s) {
+                      const w = ch.charCodeAt(0) > 127 ? 1.75 : 1;
+                      if (units + w > maxLabelUnits) return out.slice(0, Math.max(1, out.length - (w > 1 ? 0 : 1))) + '…';
+                      units += w;
+                      out += ch;
+                    }
+                    return out;
+                  };
+                  const nameLabel = clipLabel(m.name);
                   const subLabel = mode === 'pre'
                     ? fmtSigned(st.preNet)
-                    : Math.abs(st.postNet) < 0.01
-                      ? `${fmt(Math.abs(st.preNet))} ✓`
+                    : isSettledNode
+                      ? fmt(Math.abs(st.preNet))
                       : fmtSigned(st.postNet);
+                  const subTextX = isSettledNode ? (side === 'left' ? lx - 11 : lx + 11) : lx;
 
                   return (
                     <g
@@ -502,6 +535,17 @@ export default function MoneyFlowAudit({
                         stroke={isSel ? 'var(--primary)' : 'none'}
                         strokeWidth="2.5"
                       />
+                      {isActor && (
+                        <g
+                          transform={`translate(${side === 'left' ? x - 3 : x + layout.colW - 7}, ${n.y - 11}) scale(${10 / 24})`}
+                          fill="var(--amber)"
+                          stroke="var(--amber)"
+                          strokeWidth="1.5"
+                          strokeLinejoin="round"
+                        >
+                          <polygon points="12 2.5 14.9 8.4 21.4 9.3 16.7 13.9 17.8 20.4 12 17.3 6.2 20.4 7.3 13.9 2.6 9.3 9.1 8.4 12 2.5" />
+                        </g>
+                      )}
                       <text
                         x={lx}
                         y={n.y + n.h / 2 - 2}
@@ -512,8 +556,20 @@ export default function MoneyFlowAudit({
                       >
                         {nameLabel}
                       </text>
+                      {isSettledNode && (
+                        <g
+                          transform={`translate(${side === 'left' ? lx - 9 : lx}, ${n.y + n.h / 2 + 2.5}) scale(${9 / 24})`}
+                          fill="none"
+                          stroke="var(--green)"
+                          strokeWidth="3"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        >
+                          <path d="M20 6 9 17l-5-5" />
+                        </g>
+                      )}
                       <text
-                        x={lx}
+                        x={subTextX}
                         y={n.y + n.h / 2 + 10.5}
                         textAnchor={anchor}
                         fontSize="9.8"

@@ -174,8 +174,9 @@ function GroupView({ doc, groupId, self, connected, peerCount, onLeave, onSwitch
   }), [doc, onActorReady]);
 
   const extraHeader = (
-    <div style={{ fontSize: '0.78rem', color: connected ? '#22c55e' : 'var(--text-dim)', marginTop: 4 }}>
-      {connected ? '🟢 Connected' : '🔴 Disconnected'} · {peerCount} peer(s)
+    <div style={{ fontSize: '0.78rem', color: connected ? 'var(--green)' : 'var(--text-dim)', marginTop: 4, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+      <span className={`p2p-status-dot ${connected ? 'is-on' : 'is-off'}`} aria-hidden="true" />
+      <span>{connected ? 'Connected' : 'Disconnected'} · {peerCount} peer(s)</span>
     </div>
   );
 

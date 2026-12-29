@@ -15,6 +15,7 @@
  */
 import { useState, useRef } from 'react';
 import { useI18n } from './i18n';
+import { CheckCircleIcon, PencilIcon, TrashIcon } from './Icons';
 
 const KIND_KEYS = {
   bring: 'trip.listsKindBring',
@@ -114,7 +115,8 @@ function ListsView({ info, members = [], adapter, onInfoPatch, onRefreshInfo, as
         setError(err?.message || 'Delete failed');
       }
     },
-    `🗑 ${t('trip.listsDeleteBtn')}`,
+    t('trip.listsDeleteBtn'),
+    { destructive: true, showTrash: true },
   );
 
   const addItem = async (listId) => {
@@ -211,7 +213,8 @@ function ListsView({ info, members = [], adapter, onInfoPatch, onRefreshInfo, as
         setError(err?.message || 'Delete failed');
       }
     },
-    `🗑 ${t('common.delete')}`,
+    t('common.delete'),
+    { destructive: true, showTrash: true },
   );
 
   return (
@@ -219,7 +222,7 @@ function ListsView({ info, members = [], adapter, onInfoPatch, onRefreshInfo, as
       {error && <div className="error" role="alert">{error}</div>}
       {lists.length === 0 && !newList && (
         <div className="empty-state">
-          <span className="icon" style={{ color: 'var(--text-muted)' }}>✅</span>
+          <span className="icon-badge is-round is-green"><CheckCircleIcon size={20} /></span>
           <p>{t('trip.listsEmptyTitle')}</p>
           <p style={{ fontSize: '0.82rem' }}>{t('trip.listsEmptySub')}</p>
         </div>
@@ -262,8 +265,8 @@ function ListsView({ info, members = [], adapter, onInfoPatch, onRefreshInfo, as
                   <span className="ns-list-title">{l.title}</span>
                   {l.kind && <span className={`ns-kind ns-kind-${l.kind}`}>{KIND_KEYS[l.kind] ? t(KIND_KEYS[l.kind]) : l.kind}</span>}
                   <span className="ns-flex" />
-                  <button type="button" className="btn btn-ghost btn-xs" onClick={() => startEditList(l)}>✏️ {t('common.edit')}</button>
-                  <button type="button" className="btn btn-danger-outline btn-xs" onClick={() => askDeleteList(l)}>🗑 {t('common.delete')}</button>
+                  <button type="button" className="btn btn-ghost btn-xs" onClick={() => startEditList(l)}><PencilIcon size={12} /><span>{t('common.edit')}</span></button>
+                  <button type="button" className="btn btn-danger-outline btn-xs" onClick={() => askDeleteList(l)}><TrashIcon size={12} /><span>{t('common.delete')}</span></button>
                 </>
               )}
             </div>
@@ -304,7 +307,7 @@ function ListsView({ info, members = [], adapter, onInfoPatch, onRefreshInfo, as
                         ))}
                       </select>
                       <button type="button" className="btn btn-danger-outline btn-xs"
-                        onClick={() => askDeleteItem(it, l.id)}>🗑 {t('common.delete')}</button>
+                        onClick={() => askDeleteItem(it, l.id)}><TrashIcon size={12} /><span>{t('common.delete')}</span></button>
                     </div>
                   );
                 })}

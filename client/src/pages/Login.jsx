@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { api, AUTH_SERVICE } from '../api';
-import { useI18n } from '@splitdumb/ui';
+import { useI18n, CheckIcon, LockIcon } from '@splitdumb/ui';
 
 function Login() {
   const { t } = useI18n();
@@ -26,7 +26,7 @@ function Login() {
     return (
       <div className="auth-card-wrap">
         <div className="card auth-card">
-          <div className="auth-card-icon">✓</div>
+          <div className="auth-card-icon"><span className="icon-badge is-round is-green" style={{ margin: 0 }}><CheckIcon size={22} /></span></div>
           <h2 className="auth-card-title">{t('login.signedInAs', { username: authUser.username })}</h2>
           <p className="auth-card-sub">{t('login.role', { role: roleLabel })}</p>
           <div className="auth-card-actions">
@@ -44,7 +44,7 @@ function Login() {
   return (
     <div className="auth-card-wrap">
       <div className="card auth-card">
-        <div className="auth-card-icon">🔒</div>
+        <div className="auth-card-icon"><span className="icon-badge is-round is-slate" style={{ margin: 0 }}><LockIcon size={22} /></span></div>
         <h2 className="auth-card-title">{t('login.title')}</h2>
         <p className="auth-card-sub">{t('login.sub')}</p>
         <div className="auth-card-actions">

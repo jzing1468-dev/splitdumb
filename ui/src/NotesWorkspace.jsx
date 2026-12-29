@@ -295,7 +295,8 @@ function NotesWorkspace({ ref, active = false, notes = [], members = [], actor, 
     message: String(note.title || '').trim()
       ? t('trip.deleteNoteNamedMsg', { title: note.title })
       : t('trip.deleteNoteUnnamedMsg'),
-    confirmLabel: `🗑 ${t('common.delete')}`,
+    confirmLabel: t('common.delete'),
+    showTrash: true,
     action: async () => {
       if (!adapter) return;
       try {
@@ -412,6 +413,7 @@ function NotesWorkspace({ ref, active = false, notes = [], members = [], actor, 
           title={confirm.title}
           message={confirm.message}
           confirmLabel={confirm.confirmLabel}
+          showTrash={Boolean(confirm.showTrash)}
           onConfirm={async () => {
             const action = confirm.action;
             setConfirm(null);

@@ -258,6 +258,7 @@ export const api = {
     return data;
   },
   editMember: (code, id, data) => memberRequest(code, `/groups/${code}/members/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  setMemberExpensesDone: (code, id, done) => memberRequest(code, `/groups/${code}/members/${id}/expenses-done`, { method: 'PATCH', body: JSON.stringify({ done }) }),
   removeMember: (code, id, force = false) => memberRequest(code, `/groups/${code}/members/${id}${force ? '?force=true' : ''}`, { method: 'DELETE' }),
 
   addSubgroup: (code, data) => memberRequest(code, `/groups/${code}/subgroups`, { method: 'POST', body: JSON.stringify(data) }),

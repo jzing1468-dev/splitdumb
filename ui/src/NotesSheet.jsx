@@ -11,6 +11,7 @@
  */
 import { useRef, useEffect } from 'react';
 import NotesWorkspace from './NotesWorkspace';
+import { CloseIcon } from './Icons';
 
 function NotesSheet({ open, onClose, notes = [], members = [], actor, adapter, onRefresh }) {
   const workspaceRef = useRef(null);
@@ -39,7 +40,7 @@ function NotesSheet({ open, onClose, notes = [], members = [], actor, adapter, o
         <div className="ns-sheet-head">
           <span className="ns-sheet-title">Trip Notes</span>
           {open && (
-            <button type="button" className="modal-close" aria-label="Close notes" onClick={requestClose}>✕</button>
+            <button type="button" className="modal-close" aria-label="Close notes" onClick={requestClose}><CloseIcon size={16} /></button>
           )}
         </div>
         <div className="ns-sheet-body">

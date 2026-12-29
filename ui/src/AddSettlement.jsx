@@ -3,6 +3,7 @@ import { CURRENCIES, DEFAULT_CURRENCY, formatMoney, getCurrencySymbol } from '@s
 import NumberInput from './NumberInput';
 import { useI18n } from './i18n';
 import { copyText } from './clipboard';
+import { CloseIcon, RefreshIcon, AlertTriangleIcon, CheckIcon } from './Icons';
 
 /**
  * Shared AddSettlement — pure React, receives data and callbacks as props.
@@ -197,7 +198,7 @@ function AddSettlement({ members, debts, balances = null, baseCurrency = DEFAULT
       <div className="modal" onClick={e => e.stopPropagation()}>
         <div className="modal-header">
           <h2 className="modal-title">{t('settle.title')}</h2>
-          <button type="button" className="modal-close" onClick={onClose}>✕</button>
+          <button type="button" className="modal-close" onClick={onClose} aria-label={t('common.close')}><CloseIcon size={16} /></button>
         </div>
 
         {error && <div className="error" style={{ margin: '0 0 14px' }}>{error}</div>}
@@ -252,7 +253,7 @@ function AddSettlement({ members, debts, balances = null, baseCurrency = DEFAULT
                         }
                       }}
                     >
-                      {copiedZelle ? t('gp.copied') : `Zelle: ${payee.zelle_handle}`}
+                      {copiedZelle ? <span className="inline-icon"><CheckIcon size={12} /><span>{t('gp.copied')}</span></span> : `Zelle: ${payee.zelle_handle}`}
                     </button>
                   )}
                 </div>
@@ -333,7 +334,7 @@ function AddSettlement({ members, debts, balances = null, baseCurrency = DEFAULT
                         onClick={() => fetchRate(targetCurrency)}
                         style={{ width: 'auto', whiteSpace: 'nowrap' }}
                       >
-                        {fetchingRate ? t('currency.fetching') : `↻ ${t('currency.fetchRate')}`}
+                        {fetchingRate ? t('currency.fetching') : <><RefreshIcon size={12} /><span>{t('currency.fetchRate')}</span></>}
                       </button>
                     )}
                   </div>
@@ -384,9 +385,13 @@ function AddSettlement({ members, debts, balances = null, baseCurrency = DEFAULT
                 fontSize: '0.8rem',
                 lineHeight: 1.45,
                 fontWeight: 500,
+                display: 'flex',
+                alignItems: 'flex-start',
+                gap: 7,
               }}
             >
-              ⚠️ {overpayWarning}
+              <AlertTriangleIcon size={15} />
+              <span>{overpayWarning}</span>
             </div>
           )}
 

@@ -16,4 +16,6 @@ export { default as StayView } from './StayView.jsx';
 export { default as TravelPlansView } from './TravelPlansView.jsx';
 export { default as ListsView } from './ListsView.jsx';
 export { copyText } from './clipboard.js';
+export { computeSettlementReadiness, formatRelativeTime, parseDbTimestampMs } from './settlementReadiness.js';
+export * from './Icons.jsx';
 export { I18nProvider, useI18n, translate, getStoredLang, setStoredLang, resolveInitialLang } from './i18n.js';

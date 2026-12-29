@@ -29,7 +29,7 @@ const input = async (id, value) => {
     el.dispatchEvent(new Event('input', { bubbles: true }));
   });
 };
-const edit = async () => { await click('Booking'); await click('✏️ Edit'); };
+const edit = async () => { await click('Booking'); await click('Edit'); };
 const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
 async function test(name, fn) {
   root = createRoot(host);
@@ -99,7 +99,7 @@ await test('clean editor ignores remote changes for dirty detection and reopens 
   await edit(); await render({ notes: [{ ...note, body: 'Remote', revision: 2 }] });
   await click('Cancel');
   assert(!button('Discard'), 'Unedited draft incorrectly became dirty');
-  await click('✏️ Edit');
+  await click('Edit');
   assert(host.querySelector('#ns-editor-body').value === 'Remote', 'Clean canceled draft shadowed latest note');
 });
 await test('discard-close reopens a usable index instead of blank editor', async () => {
@@ -143,7 +143,7 @@ await test('create then delete keeps its tombstone through a delayed creation re
   const created = { ...note, id: 'created', body: 'Created' };
   await render({ notes: [], adapter: { addNote: async () => created, deleteNote: async () => ({ ok: true }) } });
   await click('+ New note'); await input('#ns-editor-body', 'Created'); await click('Save note');
-  await click('🗑 Delete');
+  await click('Delete');
   await act(async () => { host.querySelector('.modal .btn-danger').click(); });
   assert(host.textContent.includes('No notes yet'), 'Delete did not hide note');
   await render({ notes: [created] });

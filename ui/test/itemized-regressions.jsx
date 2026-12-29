@@ -138,7 +138,7 @@ await test('exact match between Amount and items+tax+tip shows Matches bill chec
   await setBySelector('#itemized-tip-input', '10');
 
   const text = modalText();
-  assert(text.includes('Matches bill ✓'), `Expected Matches bill ✓ in: ${text}`);
+  assert(text.includes('Matches bill') && host.querySelector('.modal svg'), `Expected Matches bill + CheckIcon SVG in: ${text}`);
   assert(!button('Use $64.75 as Amount'), 'Use as Amount button should not appear on exact match');
 });
 
@@ -156,7 +156,7 @@ await test('mismatch shows exact dollar difference and Use as Amount aligns bill
   await click('Use $64.75 as Amount');
   text = modalText();
   assert(host.querySelector('#expense-amount-input').value === '64.75', 'Amount input did not update to 64.75');
-  assert(text.includes('Matches bill ✓'), `Expected Matches bill ✓ after clicking Use as Amount: ${text}`);
+  assert(text.includes('Matches bill') && host.querySelector('.modal svg'), `Expected Matches bill + CheckIcon SVG after clicking Use as Amount: ${text}`);
 });
 
 await test('blank Tax & Tip with bill Amount shows implied tax & tip and splits pro rata cleanly', async () => {
@@ -221,7 +221,7 @@ await test('editing legacy percentage itemized expense converts rates to dollar 
 
   assert(host.querySelector('#itemized-tax-input').value === '5', `Expected converted tax '5', got '${host.querySelector('#itemized-tax-input').value}'`);
   assert(host.querySelector('#itemized-tip-input').value === '10', `Expected converted tip '10', got '${host.querySelector('#itemized-tip-input').value}'`);
-  assert(modalText().includes('Matches bill ✓'), `Expected Matches bill ✓ for legacy converted expense: ${modalText()}`);
+  assert(modalText().includes('Matches bill') && host.querySelector('.modal svg'), `Expected Matches bill + CheckIcon SVG for legacy converted expense: ${modalText()}`);
 
   await click('Save Changes');
   assert(capturedPayloads.length === 1, 'Expected editExpense call');
@@ -457,6 +457,148 @@ await test('Quick Add displays inline warnings when fields are missing in EN and
     await setInputEl(qaForm.querySelector('.shell-qa-input'), 'Coffee');
     assert(!qaForm.querySelector('[role="alert"]'), `Quick Add warning should clear on input in ${lang}`);
   }
+});
+
+await test('Quick Add "Itemized / More..." flows description, amount, and selected members into AddExpense, preserves on cancel, clears on save, and isolates dock +', async () => {
+  if (root) {
+    await act(async () => { root.unmount(); });
+  }
+  const payloads = [];
+  root = createRoot(host);
+  await act(async () => {
+    root.render(
+      <I18nProvider initialLang="en">
+        <GroupPage
+          group={{ name: 'Quick Add Draft Test', code: 'QA0002' }}
+          members={members}
+          expenses={[]}
+          settlements={[]}
+          balances={{ alice: { balance: 0 }, bob: { balance: 0 } }}
+          transactions={[]}
+          actor={members[0]}
+          adapter={{
+            addExpense: async (data) => {
+              payloads.push(data);
+              return { id: 'exp-qa-1', ...data };
+            },
+          }}
+        />
+      </I18nProvider>
+    );
+  });
+
+  await setInputEl(host.querySelector('.shell-qa-input'), 'Sushi');
+  await setInputEl(host.querySelector('.shell-qa-amt'), '84.50');
+
+  const splitToggle = host.querySelector('.shell-qa-confirm button');
+  assert(splitToggle, 'Missing Quick Add split-among toggle button');
+  await act(async () => { splitToggle.click(); });
+
+  const bobQaChip = [...host.querySelectorAll('.shell-quick-add .member-chip')].find(el => el.textContent.includes('Bob'));
+  assert(bobQaChip, 'Missing Bob chip in Quick Add picker');
+  await act(async () => { bobQaChip.click(); });
+
+  const moreBtn = button('Itemized / More...');
+  assert(moreBtn, 'Missing Itemized / More... button');
+  await act(async () => { moreBtn.click(); });
+
+  const modal = host.querySelector('.modal');
+  assert(modal, 'Expected AddExpense modal to open');
+  const descInput = modal.querySelector('input[placeholder*="Dinner"], input[maxlength="100"]');
+  assert(descInput && descInput.value === 'Sushi', `Expected modal description 'Sushi', got '${descInput?.value}'`);
+  const amtInput = modal.querySelector('#expense-amount-input');
+  assert(amtInput && amtInput.value === '84.50', `Expected modal amount '84.50', got '${amtInput?.value}'`);
+  const modalAlice = [...modal.querySelectorAll('.member-chip')].find(el => el.textContent.includes('Alice'));
+  const modalBob = [...modal.querySelectorAll('.member-chip')].find(el => el.textContent.includes('Bob'));
+  assert(modalAlice?.classList.contains('selected'), 'Expected Alice chip selected in modal');
+  assert(!modalBob?.classList.contains('selected'), 'Expected Bob chip unselected in modal');
+
+  // Cancel preserves Quick Add inputs
+  await act(async () => { modal.querySelector('.modal-close').click(); });
+  assert(!host.querySelector('.modal'), 'Expected modal to close');
+  assert(host.querySelector('.shell-qa-input').value === 'Sushi', 'Expected Quick Add desc preserved on cancel');
+  assert(host.querySelector('.shell-qa-amt').value === '84.50', 'Expected Quick Add amount preserved on cancel');
+
+  // Dock + opens blank modal isolated from Quick Add draft
+  const dockPlus = host.querySelector('.shell-dock-plus');
+  assert(dockPlus, 'Missing dock + button');
+  await act(async () => { dockPlus.click(); });
+  const blankModal = host.querySelector('.modal');
+  assert(blankModal, 'Expected blank AddExpense modal from dock +');
+  const blankDesc = blankModal.querySelector('input[maxlength="100"]');
+  const blankAmt = blankModal.querySelector('#expense-amount-input');
+  assert(blankDesc?.value === '', `Expected blank modal description, got '${blankDesc?.value}'`);
+  assert(blankAmt?.value === '', `Expected blank modal amount, got '${blankAmt?.value}'`);
+  const blankChips = [...blankModal.querySelectorAll('.member-chip')];
+  assert(blankChips.length === 2 && blankChips.every(c => c.classList.contains('selected')), 'Expected all members selected in blank modal');
+  await act(async () => { blankModal.querySelector('.modal-close').click(); });
+
+  // Open via Itemized / More... again and save -> clears Quick Add
+  await act(async () => { button('Itemized / More...').click(); });
+  const draftModal = host.querySelector('.modal');
+  assert(draftModal, 'Expected draft modal to reopen');
+  const submitBtn = draftModal.querySelector('button[type="submit"]');
+  assert(submitBtn, 'Missing submit button in modal');
+  await act(async () => {
+    submitBtn.click();
+    await new Promise(r => setTimeout(r, 0));
+  });
+
+  assert(payloads.length === 1, `Expected 1 saved payload, got ${payloads.length}`);
+  assert(payloads[0].description === 'Sushi', `Expected description 'Sushi', got '${payloads[0].description}'`);
+  assert(payloads[0].amount === 84.5, `Expected amount 84.5, got ${payloads[0].amount}`);
+  assert(JSON.stringify(payloads[0].split_among) === JSON.stringify(['alice']), `Expected split_among ['alice'], got ${JSON.stringify(payloads[0].split_among)}`);
+  assert(!host.querySelector('.modal'), 'Expected modal to close after save');
+  assert(host.querySelector('.shell-qa-input').value === '', 'Expected Quick Add desc cleared after save');
+  assert(host.querySelector('.shell-qa-amt').value === '', 'Expected Quick Add amount cleared after save');
+});
+
+await test('Quick Add auto-includes newly added members when set to Everyone, while keeping custom subsets', async () => {
+  if (root) {
+    await act(async () => { root.unmount(); });
+  }
+  const renderWithMembers = async (mList) => {
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLang="en">
+          <GroupPage
+            group={{ name: 'Quick Add Members Test', code: 'QA0003' }}
+            members={mList}
+            expenses={[]}
+            settlements={[]}
+            balances={Object.fromEntries(mList.map(m => [m.id, { balance: 0 }]))}
+            transactions={[]}
+            actor={mList[0]}
+            adapter={{ addExpense: async (d) => ({ id: 'x', ...d }) }}
+          />
+        </I18nProvider>
+      );
+    });
+  };
+  const m2 = members;
+  const m3 = [...m2, { id: 'carol', name: 'Carol', color: '#16a34a' }];
+  const m4 = [...m3, { id: 'dave', name: 'Dave', color: '#f59e0b' }];
+
+  root = createRoot(host);
+  await renderWithMembers(m2);
+  await setInputEl(host.querySelector('.shell-qa-input'), 'Lunch');
+  assert(host.querySelector('.shell-qa-confirm')?.textContent.includes('Everyone (2)'), `Expected Everyone (2), got: ${host.querySelector('.shell-qa-confirm')?.textContent}`);
+
+  await renderWithMembers(m3);
+  assert(host.querySelector('.shell-qa-confirm')?.textContent.includes('Everyone (3)'), `Expected Everyone (3), got: ${host.querySelector('.shell-qa-confirm')?.textContent}`);
+  assert(host.querySelector('.shell-qa-input')?.value === 'Lunch', 'Expected Quick Add desc preserved when a member is added');
+
+  await act(async () => { host.querySelector('.shell-qa-confirm button').click(); });
+  for (const name of ['Bob', 'Carol']) {
+    const chip = [...host.querySelectorAll('.shell-quick-add .member-chip')].find(el => el.textContent.includes(name));
+    assert(chip, `Missing ${name} chip`);
+    await act(async () => { chip.click(); });
+  }
+  assert(host.querySelector('.shell-qa-confirm button')?.textContent.includes('Alice'), `Expected Alice summary, got: ${host.querySelector('.shell-qa-confirm button')?.textContent}`);
+
+  await renderWithMembers(m4);
+  const summaryText = host.querySelector('.shell-qa-confirm button')?.textContent || '';
+  assert(summaryText.trim() === 'Alice', `Expected custom subset 'Alice' preserved, got: '${summaryText}'`);
 });
 
 window.itemizedRegressionResults = results;

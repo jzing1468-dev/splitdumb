@@ -4,6 +4,19 @@ import { applySubgroupHeads, parseAmountExpression } from '@splitdumb/core/split
 import { CURRENCIES, DEFAULT_CURRENCY, formatMoney, getCurrencySymbol } from '@splitdumb/core/currencies';
 import NumberInput from './NumberInput';
 import { useI18n } from './i18n';
+import {
+  CalendarRangeIcon,
+  MoonCountIcon,
+  ProportionalIcon,
+  DailySplitIcon,
+  CloseIcon,
+  RefreshIcon,
+  ZapIcon,
+  FileTextIcon,
+  CheckIcon,
+  ChevronDownIcon,
+  CategoryIcon,
+} from './Icons';
 
 function scalePayerAmounts(rawPayers, factor, targetTotal) {
   if (!Array.isArray(rawPayers) || rawPayers.length === 0) return [];
@@ -92,48 +105,13 @@ function getInitialItemizedCharge(expense, modeKey, amountKey, rateKey) {
   return '';
 }
 
-function CalendarRangeIcon() {
-  return (
-    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <rect x="3" y="4" width="18" height="17" rx="2.5" />
-      <path d="M16 2v4M8 2v4M3 10h18M7 15h10M14 12.5L17 15l-3 2.5" />
-    </svg>
-  );
-}
-
-function MoonCountIcon() {
-  return (
-    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
-    </svg>
-  );
-}
-
-function ProportionalIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <rect x="3" y="13" width="4" height="7" rx="1" />
-      <rect x="10" y="8" width="4" height="12" rx="1" />
-      <rect x="17" y="4" width="4" height="16" rx="1" />
-    </svg>
-  );
-}
-
-function DailySplitIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <rect x="3" y="5" width="18" height="16" rx="2" />
-      <path d="M3 10h18M9 10v11M15 10v11" />
-    </svg>
-  );
-}
-
 /**
  * Shared AddExpense — pure React, receives data and callbacks as props.
  *
  * Props:
  *   - members: array of { id, name, color }
  *   - expense: null for new, or expense object for editing
+ *   - initialDraft: optional { description, amount, splitAmong } prefill for new expenses
  *   - adapter: { addExpense: async (data) => expense, editExpense: async (id, data) => expense }
  *   - features: { attachments: bool, multiPayer: bool }
  *   - onClose: () => void
@@ -141,20 +119,38 @@ function DailySplitIcon() {
  *   - AttachmentManager: React component (optional, for server app only)
  *   - attachmentProps: object (optional, passed to AttachmentManager)
  */
-function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, currencyMode = 'fixed', expense, isDuplicate = false, adapter, features = {}, actor, onClose, onSaved, AttachmentManager, attachmentProps }) {
+function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, currencyMode = 'fixed', expense, isDuplicate = false, initialDraft = null, adapter, features = {}, actor, onClose, onSaved, AttachmentManager, attachmentProps }) {
   const { t, lang } = useI18n();
   const isEditing = !!expense && !isDuplicate;
   const allowCurrencySwitch = currencyMode === 'variable' || (!isDuplicate && Boolean(expense?.currency && expense.currency !== baseCurrency));
-  const [description, setDescription] = useState(expense?.description || '');
+  const [description, setDescription] = useState(expense?.description || initialDraft?.description || '');
   const [currency, setCurrency] = useState(() => (allowCurrencySwitch && expense?.currency ? expense.currency : baseCurrency));
   const [exchangeRate, setExchangeRate] = useState(() => (allowCurrencySwitch && expense?.exchange_rate != null ? String(expense.exchange_rate) : ''));
   const [fetchingRate, setFetchingRate] = useState(false);
   const [rateError, setRateError] = useState('');
+  const [pendingSubmitPayload, setPendingSubmitPayload] = useState(null);
+  useEffect(() => {
+    if (!pendingSubmitPayload) return undefined;
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setPendingSubmitPayload(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [pendingSubmitPayload]);
+  const actorMember = useMemo(
+    () => (members || []).find(m => m.id === actor?.id) || null,
+    [members, actor?.id]
+  );
+  const shouldPromptActorDone = Boolean(!isEditing && actorMember?.expenses_done_at && adapter?.setMemberExpensesDone);
   const [amount, setAmount] = useState(() => {
     if (allowCurrencySwitch && expense?.currency && expense.currency !== baseCurrency && expense.original_amount != null) {
       return String(expense.original_amount);
     }
-    return expense?.amount?.toString() || '';
+    if (expense?.amount != null) return expense.amount.toString();
+    return initialDraft?.amount != null ? String(initialDraft.amount) : '';
   });
   const [payerId, setPayerId] = useState(expense?.payer_id || expense?.payerId || actor?.id || members?.[0]?.id || '');
   const [splitType, setSplitType] = useState(expense?.split_type || expense?.splitType || 'equal');
@@ -172,6 +168,11 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
         } catch {}
       }
       return expense.splits?.map(s => s.member_id || s.memberId) || [];
+    }
+    if (Array.isArray(initialDraft?.splitAmong) && initialDraft.splitAmong.length > 0) {
+      const validIds = new Set((members || []).map(m => m.id));
+      const filtered = initialDraft.splitAmong.filter(id => validIds.has(id));
+      if (filtered.length > 0) return filtered;
     }
     return members?.map(m => m.id) || [];
   });
@@ -889,6 +890,33 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
     numNights, daysInput, dayLabels,
   ]);
 
+  const performSubmit = async (payload, clearActorDone = false) => {
+    setLoading(true);
+    try {
+      if (isEditing) {
+        await adapter.editExpense(expense.id, payload);
+        onSaved();
+      } else {
+        const finalPayload = clearActorDone ? { ...payload, clear_actor_done: true } : payload;
+        const newExpense = await adapter.addExpense(finalPayload);
+        // Deferred upload of pending files (server app only)
+        if (features.attachments && pendingFiles.length > 0 && newExpense?.id && adapter.uploadAttachment) {
+          setUploadingReceipts(true);
+          for (const file of pendingFiles) {
+            try { await adapter.uploadAttachment(newExpense.id, file); }
+            catch (uerr) { console.error('Attachment upload failed:', uerr); }
+          }
+          setUploadingReceipts(false);
+        }
+        onSaved();
+      }
+    } catch (err) {
+      setServerError(err.message);
+      requestAnimationFrame(() => errorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }));
+    }
+    finally { setLoading(false); }
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setServerError('');
@@ -979,29 +1007,11 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
       if (submitPayers.length > 0) payload.payers = submitPayers;
     }
 
-    setLoading(true);
-    try {
-      if (isEditing) {
-        await adapter.editExpense(expense.id, payload);
-        onSaved();
-      } else {
-        const newExpense = await adapter.addExpense(payload);
-        // Deferred upload of pending files (server app only)
-        if (features.attachments && pendingFiles.length > 0 && newExpense?.id && adapter.uploadAttachment) {
-          setUploadingReceipts(true);
-          for (const file of pendingFiles) {
-            try { await adapter.uploadAttachment(newExpense.id, file); }
-            catch (uerr) { console.error('Attachment upload failed:', uerr); }
-          }
-          setUploadingReceipts(false);
-        }
-        onSaved();
-      }
-    } catch (err) {
-      setServerError(err.message);
-      requestAnimationFrame(() => errorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }));
+    if (shouldPromptActorDone) {
+      setPendingSubmitPayload(payload);
+      return;
     }
-    finally { setLoading(false); }
+    await performSubmit(payload, false);
   };
 
   const toggleAll = () => {
@@ -1029,7 +1039,7 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
       <div className="modal" onClick={e => e.stopPropagation()}>
         <div className="modal-header">
           <h2 className="modal-title">{isEditing ? t('exp.editTitle') : isDuplicate ? t('exp.duplicateTitle') : t('exp.addTitle')}</h2>
-          <button className="modal-close" onClick={onClose}>✕</button>
+          <button className="modal-close" onClick={onClose} aria-label={t('common.close')}><CloseIcon size={16} /></button>
         </div>
 
         <form onSubmit={handleSubmit} noValidate>
@@ -1108,7 +1118,7 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
                       onClick={() => fetchRate(currency)}
                       style={{ width: 'auto', whiteSpace: 'nowrap' }}
                     >
-                      {fetchingRate ? t('currency.fetching') : `↻ ${t('currency.fetchRate')}`}
+                      {fetchingRate ? t('currency.fetching') : <><RefreshIcon size={12} /><span>{t('currency.fetchRate')}</span></>}
                     </button>
                   )}
                 </div>
@@ -1155,7 +1165,8 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
                     aria-pressed={active}
                     onClick={() => setCategory(active ? '' : key)}
                   >
-                    {t(`cat.${key}`)}
+                    <CategoryIcon category={key} size={13} />
+                    <span>{t(`cat.${key}`)}</span>
                   </button>
                 );
               })}
@@ -1204,7 +1215,7 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
                     <NumberInput step="0.01" min="0.01" style={{ width: 100 }}
                       value={p.amount?.toString() || ''}
                       onChange={e => setPayers(prev => prev.map((pp, i) => i === idx ? { ...pp, amount: e.target.value } : pp))} />
-                    <button type="button" className="btn btn-ghost btn-xs" onClick={() => setPayers(prev => prev.filter((_, i) => i !== idx))} title={t('exp.remove')}>✕</button>
+                    <button type="button" className="btn btn-ghost btn-xs" onClick={() => setPayers(prev => prev.filter((_, i) => i !== idx))} title={t('exp.remove')} aria-label={t('exp.remove')}><CloseIcon size={12} /></button>
                   </div>
                 );
               })}
@@ -1508,7 +1519,7 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
                         {isExactMatch && (
                           <>
                             {t('exp.total')}: <strong style={{ color: 'var(--text)' }}>{formatMoney(itemizedSummary.computedTotal, currency)}</strong>
-                            <span style={{ marginLeft: 6, color: 'var(--green)', fontWeight: 600 }}>{t('exp.matchesBill')}</span>
+                            <span className="inline-icon" style={{ marginLeft: 6, color: 'var(--green)', fontWeight: 600, gap: 3 }}><span>{t('exp.matchesBill')}</span><CheckIcon size={13} /></span>
                           </>
                         )}
                         {isImpliedExtras && (
@@ -1520,7 +1531,7 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
                         {isItemsExceedBill && (
                           <>
                             {t('exp.computedTotal')}: <strong style={{ color: 'var(--text)' }}>{formatMoney(itemizedSummary.computedTotal, currency)}</strong>
-                            <span style={{ marginLeft: 6, color: 'var(--yellow, #eab308)' }}>
+                            <span style={{ marginLeft: 6, color: 'var(--amber-text)' }}>
                               ({t('exp.itemsExceedBill', { diff: formatMoney(absDiff, currency), bill: formatMoney(enteredBillAmount, currency) })})
                             </span>
                           </>
@@ -1528,7 +1539,7 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
                         {isMismatch && (
                           <>
                             {t('exp.computedTotal')}: <strong style={{ color: 'var(--text)' }}>{formatMoney(itemizedSummary.computedTotal, currency)}</strong>
-                            <span style={{ marginLeft: 6, color: 'var(--yellow, #eab308)' }}>
+                            <span style={{ marginLeft: 6, color: 'var(--amber-text)' }}>
                               ({diff > 0
                                 ? t('exp.billHigher', { bill: formatMoney(enteredBillAmount, currency), diff: formatMoney(absDiff, currency) })
                                 : t('exp.billLower', { bill: formatMoney(enteredBillAmount, currency), diff: formatMoney(absDiff, currency) })})
@@ -1734,9 +1745,9 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
                   <div style={{ fontSize: '0.76rem', color: 'var(--text-dim)', marginTop: 4, display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
                     <span>{t('exp.assignedOfTotal', { current: formatMoney(exactSum, baseCurrency), total: formatMoney(targetBase, baseCurrency) })}</span>
                     {Math.abs(diff) < 0.01 ? (
-                      <span style={{ color: 'var(--green)', fontWeight: 600 }}>{t('exp.matchesTotal')}</span>
+                      <span className="inline-icon" style={{ color: 'var(--green)', fontWeight: 600, gap: 3 }}><span>{t('exp.matchesTotal')}</span><CheckIcon size={13} /></span>
                     ) : (
-                      <span style={{ color: 'var(--yellow, #eab308)' }}>
+                      <span style={{ color: 'var(--amber-text)' }}>
                         {diff > 0 ? t('exp.remainingAmt', { amount: formatMoney(diff, baseCurrency) }) : t('exp.overAmt', { amount: formatMoney(Math.abs(diff), baseCurrency) })}
                       </span>
                     )}
@@ -1768,9 +1779,9 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
                   <div style={{ fontSize: '0.76rem', color: 'var(--text-dim)', marginTop: 4, display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
                     <span>{t('exp.pctTotalOf100', { current: pctSum.toFixed(1) })}</span>
                     {Math.abs(diff) < 0.1 ? (
-                      <span style={{ color: 'var(--green)', fontWeight: 600 }}>{t('exp.pctMatches')}</span>
+                      <span className="inline-icon" style={{ color: 'var(--green)', fontWeight: 600, gap: 3 }}><span>{t('exp.pctMatches')}</span><CheckIcon size={13} /></span>
                     ) : (
-                      <span style={{ color: 'var(--yellow, #eab308)' }}>
+                      <span style={{ color: 'var(--amber-text)' }}>
                         {diff > 0 ? t('exp.pctRemaining', { diff: diff.toFixed(1) }) : t('exp.pctOver', { diff: Math.abs(diff).toFixed(1) })}
                       </span>
                     )}
@@ -1837,8 +1848,9 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
                         </div>
                       ))}
                       {b.roundingNote && (
-                        <div className="breakdown-note">
-                          ⚡ {t(b.roundingNote.direction === 'add' ? 'exp.roundingAdd' : 'exp.roundingSub', { amount: formatMoney(Math.abs(b.roundingNote.amount), baseCurrency), name: b.roundingNote.recipient })}
+                        <div className="breakdown-note" style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                          <ZapIcon size={12} />
+                          <span>{t(b.roundingNote.direction === 'add' ? 'exp.roundingAdd' : 'exp.roundingSub', { amount: formatMoney(Math.abs(b.roundingNote.amount), baseCurrency), name: b.roundingNote.recipient })}</span>
                         </div>
                       )}
                     </>;
@@ -1856,8 +1868,9 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
                         </div>
                       ))}
                       {b.roundingNote && (
-                        <div className="breakdown-note">
-                          ⚡ {t(b.roundingNote.direction === 'add' ? 'exp.roundingAdd' : 'exp.roundingSub', { amount: formatMoney(Math.abs(b.roundingNote.amount), baseCurrency), name: b.roundingNote.recipient })}
+                        <div className="breakdown-note" style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                          <ZapIcon size={12} />
+                          <span>{t(b.roundingNote.direction === 'add' ? 'exp.roundingAdd' : 'exp.roundingSub', { amount: formatMoney(Math.abs(b.roundingNote.amount), baseCurrency), name: b.roundingNote.recipient })}</span>
                         </div>
                       )}
                     </>;
@@ -1875,7 +1888,8 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
               style={{ width: 'auto', padding: '4px 10px', fontSize: '0.76rem' }}
               onClick={() => setShowDetails(v => !v)}
             >
-              {showDetails ? t('exp.hideDetails') : t('exp.moreDetails')}
+              <ChevronDownIcon size={11} className={showDetails ? '' : 'chev-rot-right'} />
+              <span>{showDetails ? t('exp.hideDetails') : t('exp.moreDetails')}</span>
               {!showDetails && (
                 <span style={{ color: 'var(--text-muted)', marginLeft: 6, fontWeight: 400 }}>
                   {[
@@ -1919,14 +1933,14 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
                         <div style={{ width: 72, height: 72, display: 'flex', alignItems: 'center', justifyContent: 'center',
                           background: 'var(--surface2)', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border)',
                           fontSize: '1.5rem', color: 'var(--text-muted)' }}>
-                          📄
+                          <FileTextIcon size={24} />
                         </div>
                       )}
                       <button type="button" onClick={() => setPendingFiles(prev => prev.filter((_, idx) => idx !== i))}
                         style={{ position: 'absolute', top: -4, right: -4, width: 18, height: 18, borderRadius: '50%',
                           background: 'var(--red)', color: '#fff', border: 'none', fontSize: '0.65rem',
                           cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-                        title={t('exp.remove')}>✕</button>
+                        title={t('exp.remove')} aria-label={t('exp.remove')}><CloseIcon size={11} /></button>
                       <div style={{ fontSize: '0.55rem', textAlign: 'center', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                         {file.name}
                       </div>
@@ -1979,6 +1993,62 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
           </div>
         </form>
       </div>
+      {pendingSubmitPayload && (
+        <div className="modal-backdrop" style={{ zIndex: 1100 }} onClick={(e) => { e.stopPropagation(); setPendingSubmitPayload(null); }}>
+          <div
+            className="modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label={t('gp.alreadyDoneTitle')}
+            data-testid="already-done-expense-dialog"
+            onClick={e => e.stopPropagation()}
+            style={{ maxWidth: 400 }}
+          >
+            <div className="modal-header">
+              <h2 className="modal-title">{t('gp.alreadyDoneTitle')}</h2>
+              <button type="button" className="modal-close" onClick={() => setPendingSubmitPayload(null)} aria-label={t('common.close')}><CloseIcon size={16} /></button>
+            </div>
+            <p style={{ fontSize: '0.9rem', color: 'var(--text-dim)', lineHeight: 1.5, marginBottom: 18 }}>
+              {t('gp.alreadyDoneMsg')}
+            </p>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={loading}
+                onClick={async () => {
+                  const p = pendingSubmitPayload;
+                  setPendingSubmitPayload(null);
+                  await performSubmit(p, false);
+                }}
+              >
+                {t('gp.alreadyDoneKeep')}
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={loading}
+                onClick={async () => {
+                  const p = pendingSubmitPayload;
+                  setPendingSubmitPayload(null);
+                  await performSubmit(p, true);
+                }}
+              >
+                {t('gp.alreadyDoneUncheck')}
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                style={{ width: '100%' }}
+                disabled={loading}
+                onClick={() => setPendingSubmitPayload(null)}
+              >
+                {t('common.cancel')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

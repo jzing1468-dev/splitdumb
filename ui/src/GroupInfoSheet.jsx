@@ -29,6 +29,7 @@ import StayView from './StayView';
 import TravelPlansView from './TravelPlansView';
 import ListsView from './ListsView';
 import { useI18n } from './i18n';
+import { CheckIcon, AlertTriangleIcon, CloseIcon } from './Icons';
 
 const SECTION_KEYS = [
   { key: 'notes', labelKey: 'trip.notes' },
@@ -82,7 +83,7 @@ function GroupInfoSheet({ open, onClose, info, loading, error, notes = [], membe
 
   const getSectionBadge = (key) => {
     if (key === 'notes') return noteCount > 0 ? { text: String(noteCount), tone: 'count' } : null;
-    if (key === 'stay') return stayFilled ? { text: '✓', tone: 'filled', title: t('trip.stayFilled') } : null;
+    if (key === 'stay') return stayFilled ? { icon: 'check', tone: 'filled', title: t('trip.stayFilled') } : null;
     if (key === 'lists') return listCount > 0 ? { text: String(listCount), tone: 'count' } : null;
     if (key === 'arrivals') {
       if (arrivalCount <= 0) return null;
@@ -95,8 +96,15 @@ function GroupInfoSheet({ open, onClose, info, loading, error, notes = [], membe
   };
 
   // Styled confirm shared by the section views (destructive actions)
-  const askConfirm = (title, message, action, confirmLabel = t('common.confirm')) =>
-    setConfirmState({ title, message, action, confirmLabel });
+  const askConfirm = (title, message, action, confirmLabel = t('common.confirm'), opts = {}) =>
+    setConfirmState({
+      title,
+      message,
+      action,
+      confirmLabel,
+      destructive: opts.destructive !== undefined ? opts.destructive : true,
+      showTrash: Boolean(opts.showTrash),
+    });
 
   // Explicit close (✕ / scrim): Notes owns its dirty check via the ref.
   // Stay/Arrivals/Lists editors do NOT warn on sheet close (documented
@@ -154,7 +162,7 @@ function GroupInfoSheet({ open, onClose, info, loading, error, notes = [], membe
       )}
       {showLoadError && (
         <div className="empty-state">
-          <span className="icon" style={{ color: 'var(--text-muted)' }}>⚠️</span>
+          <span className="icon-badge is-round is-amber"><AlertTriangleIcon size={20} /></span>
           <p role="alert">{infoError}</p>
           <button type="button" className="btn btn-ghost btn-xs" style={{ marginTop: 8 }} onClick={() => { onRefreshInfo?.(); }}>
             {t('trip.retry')}
@@ -191,6 +199,8 @@ function GroupInfoSheet({ open, onClose, info, loading, error, notes = [], membe
           title={confirmState.title}
           message={confirmState.message}
           confirmLabel={confirmState.confirmLabel}
+          destructive={confirmState.destructive !== false}
+          showTrash={Boolean(confirmState.showTrash)}
           onConfirm={async () => {
             const action = confirmState.action;
             setConfirmState(null);
@@ -226,7 +236,7 @@ function GroupInfoSheet({ open, onClose, info, loading, error, notes = [], membe
                     data-subnav-badge={s.key}
                     title={badge.title || undefined}
                   >
-                    {badge.text}
+                    {badge.icon === 'check' ? <CheckIcon size={11} /> : badge.text}
                   </span>
                 )}
               </button>
@@ -254,8 +264,9 @@ function GroupInfoSheet({ open, onClose, info, loading, error, notes = [], membe
                   type="button"
                   className={`ns-nav-pill${section === s.key ? ' active' : ''}`}
                   aria-current={section === s.key ? 'true' : undefined}
-                  data-badge={badge?.text || undefined}
-                  data-badge-tone={badge?.tone || undefined}
+                  data-badge={badge?.icon === 'check' ? undefined : (badge?.text || undefined)}
+                  data-badge-dot={badge?.icon === 'check' ? badge.tone : undefined}
+                  data-badge-tone={badge?.icon === 'check' ? undefined : (badge?.tone || undefined)}
                   title={badge?.title || undefined}
                   onClick={() => setSection(s.key)}
                 >
@@ -265,7 +276,7 @@ function GroupInfoSheet({ open, onClose, info, loading, error, notes = [], membe
             })}
           </nav>
           {open && (
-            <button type="button" className="modal-close" aria-label="Close group info" onClick={requestCloseSheet}>✕</button>
+            <button type="button" className="modal-close" aria-label="Close group info" onClick={requestCloseSheet}><CloseIcon size={16} /></button>
           )}
         </div>
         <div className="ns-sheet-body">

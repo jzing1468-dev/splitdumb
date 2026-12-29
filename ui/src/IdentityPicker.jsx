@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useI18n } from './i18n';
+import { BrandMarkIcon } from './Icons';
 
 /**
  * Shared IdentityPicker — pure React, receives data and callbacks as props.
@@ -41,7 +42,7 @@ function IdentityPicker({ members, title, onReady, onAddMember, onBack, allowJoi
     <div className="modal-backdrop" style={{ zIndex: 300, alignItems: 'center' }}>
       <div className="modal" style={{ maxWidth: 420 }}>
         <div style={{ textAlign: 'center', marginBottom: 24 }}>
-          <span style={{ fontSize: '2.5rem', display: 'block', marginBottom: 8 }}>💸</span>
+          <div className="icon-badge is-brand"><BrandMarkIcon size={26} /></div>
           <h1 className="modal-title" style={{ fontSize: '1.4rem', marginBottom: 2 }}>{title}</h1>
           <p style={{ color: 'var(--text-dim)', fontSize: '0.88rem' }}>{t('identity.whoAreYou')}</p>
         </div>

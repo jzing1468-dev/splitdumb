@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { api, AUTH_SERVICE } from '../api';
-import { copyText, ConfirmDialog, useI18n } from '@splitdumb/ui';
+import { copyText, ConfirmDialog, useI18n, LockIcon, CloseIcon, CheckIcon } from '@splitdumb/ui';
 import { CURRENCIES, DEFAULT_CURRENCY } from '@splitdumb/core/currencies';
 
 function formatShortDate(iso, lang) {
@@ -120,8 +120,15 @@ function Admin() {
     }
   };
 
-  const askConfirm = (title, message, onConfirm, confirmLabel = t('common.confirm')) => {
-    setConfirmState({ title, message, onConfirm, confirmLabel });
+  const askConfirm = (title, message, onConfirm, confirmLabel = t('common.confirm'), opts = {}) => {
+    setConfirmState({
+      title,
+      message,
+      onConfirm,
+      confirmLabel,
+      destructive: opts.destructive !== undefined ? opts.destructive : true,
+      showTrash: Boolean(opts.showTrash),
+    });
   };
 
   const counts = useMemo(() => {
@@ -155,7 +162,7 @@ function Admin() {
     return (
       <div className="auth-card-wrap">
         <div className="card auth-card">
-          <div className="auth-card-icon">🔒</div>
+          <div className="auth-card-icon"><span className="icon-badge is-round is-slate" style={{ margin: 0 }}><LockIcon size={22} /></span></div>
           <h2 className="auth-card-title">{t('admin.accessRequired')}</h2>
           <p className="auth-card-sub">{t('admin.accessSub')}</p>
           <div className="auth-card-actions">
@@ -342,7 +349,7 @@ function Admin() {
                   <span>·</span>
                   <span>{t('admin.membersCount', { count: g.member_count || 0 })}</span>
                   <span>·</span>
-                  <span>{t('admin.expensesCount', { count: g.expense_count || 0 })}</span>
+                  <span>{t((g.expense_count || 0) === 1 ? 'admin.expensesCountOne' : 'admin.expensesCount', { count: g.expense_count || 0 })}</span>
                   {activityText && (
                     <>
                       <span>·</span>
@@ -368,7 +375,7 @@ function Admin() {
                       className="btn btn-secondary btn-xs"
                       onClick={() => copyInvite(g)}
                     >
-                      {copiedCode === g.code ? t('admin.copiedInvite') : t('admin.copyInvite')}
+                      {copiedCode === g.code ? <><CheckIcon size={12} /><span>{t('admin.copiedInvite')}</span></> : t('admin.copyInvite')}
                     </button>
                   )}
                   <Link to={`/splitdumb/group/${g.code}`} className="btn btn-secondary btn-xs" style={{ textDecoration: 'none' }}>
@@ -395,7 +402,7 @@ function Admin() {
               <div className="modal-title" style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
                 {managedGroup.name}
               </div>
-              <button type="button" className="btn btn-ghost btn-xs" onClick={() => setManagingCode(null)}>✕</button>
+              <button type="button" className="btn btn-ghost btn-xs" onClick={() => setManagingCode(null)} aria-label={t('common.close')}><CloseIcon size={14} /></button>
             </div>
             <div className="admin-manage-list">
               <div className="admin-manage-row">
@@ -479,12 +486,13 @@ function Admin() {
                       api.updateGroupSettings(managedGroup.code, { base_currency: nextCur })
                     );
                     if ((managedGroup.expense_count || 0) > 0) {
-                      setConfirmState({
-                        title: t('admin.baseCurrencyConfirmTitle'),
-                        message: t('admin.baseCurrencyConfirmMsg', { from: prevCur, to: nextCur }),
-                        confirmLabel: t('common.confirm'),
-                        action: applyChange,
-                      });
+                      askConfirm(
+                        t('admin.baseCurrencyConfirmTitle'),
+                        t('admin.baseCurrencyConfirmMsg', { from: prevCur, to: nextCur }),
+                        applyChange,
+                        t('common.confirm'),
+                        { destructive: false }
+                      );
                     } else {
                       applyChange();
                     }
@@ -611,7 +619,8 @@ function Admin() {
                         setBusyCode(null);
                       }
                     },
-                    t('admin.deleteGroup')
+                    t('admin.deleteGroup'),
+                    { destructive: true, showTrash: true }
                   )}
                 >
                   {t('common.delete')}
@@ -628,11 +637,12 @@ function Admin() {
           title={confirmState.title}
           message={confirmState.message}
           confirmLabel={confirmState.confirmLabel}
-          destructive
+          destructive={confirmState.destructive !== false}
+          showTrash={Boolean(confirmState.showTrash)}
           onConfirm={() => {
             const fn = confirmState.onConfirm;
             setConfirmState(null);
-            fn();
+            fn?.();
           }}
           onClose={() => setConfirmState(null)}
         />

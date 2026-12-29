@@ -7,7 +7,7 @@ import Login from './pages/Login';
 import Logout from './pages/Logout';
 import Admin from './pages/Admin';
 import { api, AUTH_SERVICE } from './api';
-import { I18nProvider, useI18n } from '@splitdumb/ui';
+import { I18nProvider, useI18n, BrandMarkIcon } from '@splitdumb/ui';
 import '@splitdumb/ui/styles.css';
 
 function Layout() {
@@ -98,7 +98,7 @@ function Layout() {
       {!isGroupRoute && (
         <header className="app-shell-nav">
           <Link to="/splitdumb/" className="app-shell-brand">
-            <span>💸</span>
+            <span className="brand-mark-sm"><BrandMarkIcon size={14} /></span>
             <span>SplitDumb</span>
           </Link>
           <nav className="app-shell-actions" aria-label="Primary navigation">

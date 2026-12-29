@@ -19,6 +19,7 @@ import { useState, useRef } from 'react';
 import { fmtWallDateTime, fmtNoteDate } from './dateFormat';
 import { copyText } from './clipboard';
 import { useI18n } from './i18n';
+import { HomeIcon, CopyIcon, CheckIcon, MapIcon, PencilIcon, TrashIcon } from './Icons';
 
 const BLANK_FORM = {
   title: '', address: '', listing_url: '', checkin_at: '', checkout_at: '',
@@ -142,7 +143,8 @@ function StayView({ info, adapter, onInfoPatch, onRefreshInfo, askConfirm }) {
         setError(err?.message || 'Delete failed');
       }
     },
-    `🗑 ${t('trip.stayClearBtn')}`,
+    t('trip.stayClearBtn'),
+    { destructive: true, showTrash: true },
   );
 
   const copyAddress = async () => {
@@ -235,7 +237,7 @@ function StayView({ info, adapter, onInfoPatch, onRefreshInfo, askConfirm }) {
   if (!stay) {
     return (
       <div className="empty-state">
-        <span className="icon" style={{ color: 'var(--text-muted)' }}>🏠</span>
+        <span className="icon-badge is-round is-slate"><HomeIcon size={20} /></span>
         <p>{t('trip.noStay')}</p>
         <p style={{ fontSize: '0.82rem' }}>{t('trip.stayNoDetailsSub')}</p>
         <button type="button" className="btn btn-primary btn-xs" style={{ marginTop: 10 }} onClick={startEdit}>{t('trip.addStay')}</button>
@@ -260,8 +262,12 @@ function StayView({ info, adapter, onInfoPatch, onRefreshInfo, askConfirm }) {
             <span className="ns-stay-label">{t('trip.address')}</span>
             <span className="ns-stay-value">{stay.address}</span>
             <span className="ns-stay-row-actions">
-              <button type="button" className="btn btn-ghost btn-xs" onClick={copyAddress}>{copied ? t('trip.copied') : `📋 ${t('trip.copyAddress')}`}</button>
-              <a className="btn btn-ghost btn-xs" href={mapUrl} target="_blank" rel="noopener noreferrer">🗺 {t('trip.openMap')}</a>
+              <button type="button" className="btn btn-ghost btn-xs" onClick={copyAddress}>
+                {copied ? <><CheckIcon size={12} /><span>{t('trip.copied')}</span></> : <><CopyIcon size={12} /><span>{t('trip.copyAddress')}</span></>}
+              </button>
+              <a className="btn btn-ghost btn-xs" href={mapUrl} target="_blank" rel="noopener noreferrer">
+                <MapIcon size={12} /><span>{t('trip.openMap')}</span>
+              </a>
             </span>
           </div>
         )}
@@ -312,8 +318,8 @@ function StayView({ info, adapter, onInfoPatch, onRefreshInfo, askConfirm }) {
         </div>
         <div className="ns-sticky-actions">
           <span className="ns-flex" />
-          <button type="button" className="btn btn-ghost btn-xs" onClick={startEdit}>✏️ {t('common.edit')}</button>
-          <button type="button" className="btn btn-danger-outline btn-xs" onClick={askDelete}>🗑 {t('trip.stayClearBtn')}</button>
+          <button type="button" className="btn btn-ghost btn-xs" onClick={startEdit}><PencilIcon size={12} /><span>{t('common.edit')}</span></button>
+          <button type="button" className="btn btn-danger-outline btn-xs" onClick={askDelete}><TrashIcon size={12} /><span>{t('trip.stayClearBtn')}</span></button>
         </div>
       </div>
     </div>

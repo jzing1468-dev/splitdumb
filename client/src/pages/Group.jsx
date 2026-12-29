@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { api, AUTH_SERVICE, getSelectedMember, setSelectedMember, clearSelectedMember, removeRecentGroup } from '../api';
-import { GroupPage, useI18n } from '@splitdumb/ui';
+import { GroupPage, useI18n, LockIcon, ArchiveIcon } from '@splitdumb/ui';
 import AttachmentManager from '../components/AttachmentManager';
 
 function Group() {
@@ -139,6 +139,7 @@ function Group() {
     addMembersBatch: async (names) => api.addMembersBatch(code, names),
     extractMembersFromImage: async (file, mode) => api.extractMembersFromImage(code, file, mode),
     editMember: async (id, data) => api.editMember(code, id, data),
+    setMemberExpensesDone: async (id, done) => api.setMemberExpensesDone(code, id, done),
     addSubgroup: async (data) => api.addSubgroup(code, data),
     updateSubgroup: async (id, data) => api.updateSubgroup(code, id, data),
     deleteSubgroup: async (id) => api.deleteSubgroup(code, id),
@@ -197,15 +198,16 @@ function Group() {
       return (
         <div style={{ maxWidth: 420, margin: '36px auto', padding: '0 16px' }}>
           <div className="card" style={{ textAlign: 'center', padding: '28px 22px' }}>
-            <div style={{ fontSize: '2rem', marginBottom: 10 }}>🔒</div>
+            <div className="icon-badge is-round is-slate"><LockIcon size={22} /></div>
             <h2 style={{ margin: '0 0 8px', fontSize: '1.15rem' }}>{t('group.accessRequiredTitle')}</h2>
             <p style={{ color: 'var(--text-dim)', fontSize: '0.88rem', margin: '0 0 20px', lineHeight: 1.5 }}>
               {t('group.accessRequiredSub')}
             </p>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               <Link to="/splitdumb/" className="btn btn-secondary">{t('common.backHome')}</Link>
-              <a href={loginUrl} style={{ color: 'var(--text-dim)', fontSize: '0.8rem', textDecoration: 'none', marginTop: 4 }}>
-                {t('home.adminLogin')}
+              <a href={loginUrl} className="inline-icon" style={{ color: 'var(--text-dim)', fontSize: '0.8rem', textDecoration: 'none', marginTop: 4, justifyContent: 'center' }}>
+                <LockIcon size={13} />
+                <span>{t('home.adminLogin')}</span>
               </a>
             </div>
           </div>
@@ -216,7 +218,7 @@ function Group() {
       return (
         <div style={{ maxWidth: 420, margin: '36px auto', padding: '0 16px' }}>
           <div className="card" style={{ textAlign: 'center', padding: '28px 22px' }}>
-            <div style={{ fontSize: '2rem', marginBottom: 10 }}>📦</div>
+            <div className="icon-badge is-round is-amber"><ArchiveIcon size={22} /></div>
             <h2 style={{ margin: '0 0 8px', fontSize: '1.15rem' }}>{t('group.archivedTitle')}</h2>
             <p style={{ color: 'var(--text-dim)', fontSize: '0.88rem', margin: '0 0 20px', lineHeight: 1.5 }}>
               {t('group.archivedSub')}
@@ -241,6 +243,7 @@ function Group() {
     currency_mode: group.currency_mode === 'variable' ? 'variable' : 'fixed',
     is_archived: !!group.is_archived,
     expires_at: group.expires_at || null,
+    expenses_updated_at: group.expenses_updated_at || null,
     invite_token: group.invite_token || null,
   };
   const shareUrl = group.invite_enabled && group.invite_token
@@ -278,8 +281,8 @@ function Group() {
       info={info}
       infoLoading={infoLoading}
       infoError={infoError}
-      onRefresh={() => { fetchGroup(); fetchInfo(); if (historyVisitedRef.current) fetchAuditLog(); }}
-      onRefreshLedger={() => { fetchGroup(); if (historyVisitedRef.current) fetchAuditLog(); }}
+      onRefresh={() => Promise.all([fetchGroup(), fetchInfo(), historyVisitedRef.current ? fetchAuditLog() : Promise.resolve()])}
+      onRefreshLedger={() => Promise.all([fetchGroup(), historyVisitedRef.current ? fetchAuditLog() : Promise.resolve()])}
       onRefreshInfo={fetchInfo}
       onHistoryOpen={handleHistoryOpen}
       AttachmentManager={AttachmentManager}

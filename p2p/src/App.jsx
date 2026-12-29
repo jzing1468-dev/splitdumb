@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { createDoc, getGroupMeta, getMembers, addMember as addMemberToDoc } from './model';
 import { joinGroup, leaveGroup } from './sync';
 import { persistDoc } from './persistence';
-import { IdentityPicker } from '@splitdumb/ui';
+import { IdentityPicker, BrandMarkIcon, DownloadIcon } from '@splitdumb/ui';
 import GroupView from './pages/GroupView';
 
 const ACTORS_KEY = 'splitdumb-p2p-actors';
@@ -170,7 +170,7 @@ function App() {
     return (
       <div style={{ maxWidth: 480, margin: '0 auto', padding: 24 }}>
         <div className="hero">
-          <span className="hero-icon">💸</span>
+          <span className="icon-badge is-brand hero-brand-badge"><BrandMarkIcon size={28} /></span>
           <h1 className="hero-title">SplitDumb P2P</h1>
           <p className="hero-sub">Split expenses with friends — no server, no sign-up, no cost.</p>
         </div>
@@ -230,7 +230,7 @@ function App() {
               URL.revokeObjectURL(a.href);
             }}
           >
-            ⬇ Download SplitDumb P2P
+            <DownloadIcon size={14} /> <span>Download SplitDumb P2P</span>
           </button>
         </div>
 

@@ -15,6 +15,7 @@
 import { useState, useRef } from 'react';
 import { fmtWallDateTime, fmtNoteDate } from './dateFormat';
 import { useI18n } from './i18n';
+import { PlaneLandingIcon, CarIcon, PencilIcon, TrashIcon } from './Icons';
 
 const STATUS_KEYS = {
   planned: 'trip.arrivalsStatusPlanned',
@@ -127,7 +128,7 @@ function PlanForm({ form, setForm, members, saving, error, conflict, onSave, onL
       </div>
       {isExisting && (
         <div className="ns-form-danger">
-          <button type="button" className="btn btn-danger-outline btn-xs" onClick={onDelete}>🗑 {t('trip.arrivalsDeleteBtn')}</button>
+          <button type="button" className="btn btn-danger-outline btn-xs" onClick={onDelete}><TrashIcon size={12} /><span>{t('trip.arrivalsDeleteBtn')}</span></button>
         </div>
       )}
     </fieldset>
@@ -234,7 +235,8 @@ function TravelPlansView({ info, members = [], adapter, onInfoPatch, onRefreshIn
           setError(err?.message || 'Delete failed');
         }
       },
-      `🗑 ${t('trip.arrivalsDeleteBtn')}`,
+      t('trip.arrivalsDeleteBtn'),
+      { destructive: true, showTrash: true },
     );
   };
 
@@ -263,7 +265,7 @@ function TravelPlansView({ info, members = [], adapter, onInfoPatch, onRefreshIn
       {error && <div className="error" role="alert">{error}</div>}
       {sorted.length === 0 ? (
         <div className="empty-state">
-          <span className="icon" style={{ color: 'var(--text-muted)' }}>🛬</span>
+          <span className="icon-badge is-round is-slate"><PlaneLandingIcon size={20} /></span>
           <p>{t('trip.noArrivals')}</p>
           <p style={{ fontSize: '0.82rem' }}>{t('trip.arrivalsEmptySub')}</p>
         </div>
@@ -296,14 +298,14 @@ function TravelPlansView({ info, members = [], adapter, onInfoPatch, onRefreshIn
                     <div className="ns-travel-line ns-travel-dim">{t('trip.arrivalsNoTimes')}</div>
                   )}
                   {p.pickup_requested && (
-                    <div className="ns-travel-pickup">🚗 {t('trip.arrivalsNeedsPickup')}{p.pickup_by_name ? ` · ${p.pickup_by_name}` : p.pickup_by ? ` · ${memberById(p.pickup_by)?.name || t('trip.arrivalsSomeone')}` : ''}</div>
+                    <div className="ns-travel-pickup inline-icon" style={{ gap: 5 }}><CarIcon size={13} /><span>{t('trip.arrivalsNeedsPickup')}{p.pickup_by_name ? ` · ${p.pickup_by_name}` : p.pickup_by ? ` · ${memberById(p.pickup_by)?.name || t('trip.arrivalsSomeone')}` : ''}</span></div>
                   )}
                   <div className="ns-travel-meta">
                     {p.status ? <StatusBadge status={p.status} t={t} /> : null}
                     {p.updated_at && <span>{t('trip.updatedAt', { date: fmtNoteDate(p.updated_at) })}</span>}
                   </div>
                 </div>
-                <button type="button" className="btn btn-ghost btn-xs" onClick={() => startEdit(p.member_id)}>✏️ {t('common.edit')}</button>
+                <button type="button" className="btn btn-ghost btn-xs" onClick={() => startEdit(p.member_id)}><PencilIcon size={12} /><span>{t('common.edit')}</span></button>
               </div>
             );
           })}

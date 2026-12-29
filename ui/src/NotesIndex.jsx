@@ -6,6 +6,7 @@ import { useState, useRef } from 'react';
 import { fmtNoteDate } from './dateFormat';
 import { displayTitle, extractNotePreview, countNoteChecklist } from './noteSearch';
 import { useI18n } from './i18n';
+import { PinIcon, CheckSquareIcon, SearchIcon, CloseIcon, ArrowUpDownIcon, FileTextIcon } from './Icons';
 
 function NoteRow({ note, members, onOpen, onTogglePin, t }) {
   const preview = extractNotePreview(note);
@@ -23,7 +24,7 @@ function NoteRow({ note, members, onOpen, onTogglePin, t }) {
       >
         <span className="ns-row-head">
           <span className="ns-row-title">{displayTitle(note)}</span>
-          {note.pinned && !onTogglePin && <span className="ns-pin-flag" aria-hidden="true">📌</span>}
+          {note.pinned && !onTogglePin && <span className="ns-pin-flag" aria-hidden="true" style={{ display: 'inline-flex', alignItems: 'center' }}><PinIcon size={12} /></span>}
         </span>
         {preview && <span className="ns-row-preview">{preview}</span>}
         <span className="ns-row-meta">
@@ -32,8 +33,9 @@ function NoteRow({ note, members, onOpen, onTogglePin, t }) {
           <span aria-hidden="true">·</span>
           <span>{fmtNoteDate(note.updated_at || note.created_at)}</span>
           {checklist.total > 0 && (
-            <span className={`ns-check-pill${checklist.done === checklist.total ? ' is-complete' : ''}`}>
-              ☑ {t('trip.tasksProgress', checklist)}
+            <span className={`ns-check-pill${checklist.done === checklist.total ? ' is-complete' : ''}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+              <CheckSquareIcon size={11} />
+              <span>{t('trip.tasksProgress', checklist)}</span>
             </span>
           )}
         </span>
@@ -46,7 +48,7 @@ function NoteRow({ note, members, onOpen, onTogglePin, t }) {
           title={note.pinned ? t('trip.unpinNote') : t('trip.pinNote')}
           onClick={() => onTogglePin(note)}
         >
-          📌
+          <PinIcon size={13} />
         </button>
       )}
     </div>
@@ -154,7 +156,7 @@ function NotesIndex({
 
       <div className="ns-index-top">
         <div className="ns-search-wrap">
-          <span className="ns-search-icon" aria-hidden="true">🔍</span>
+          <span className="ns-search-icon" aria-hidden="true"><SearchIcon size={14} /></span>
           <input
             ref={searchRef}
             className="form-input ns-search"
@@ -171,7 +173,7 @@ function NotesIndex({
               aria-label={t('trip.clearSearch')}
               onClick={() => { onQueryChange(''); searchRef?.current?.focus?.(); }}
             >
-              ✕
+              <CloseIcon size={12} />
             </button>
           )}
         </div>
@@ -181,20 +183,21 @@ function NotesIndex({
           onClick={onSortToggle}
           title={t('trip.sortToggleTitle')}
         >
-          {sort === 'updated' ? t('trip.sortUpdated') : t('trip.sortTitle')}
+          <ArrowUpDownIcon size={12} />
+          <span>{sort === 'updated' ? t('trip.sortUpdated') : t('trip.sortTitle')}</span>
         </button>
         <button type="button" className="btn btn-primary btn-xs ns-new-btn" onClick={onNew}>{t('trip.newNote')}</button>
       </div>
 
       {totalNotes === 0 ? (
         <div className="empty-state" style={{ padding: '28px 0' }}>
-          <span className="icon" style={{ color: 'var(--text-muted)' }}>📝</span>
+          <span className="icon-badge is-round is-slate"><FileTextIcon size={20} /></span>
           <p>{t('trip.noNotes')}</p>
           <p style={{ fontSize: '0.82rem' }}>{t('trip.noNotesSub')}</p>
         </div>
       ) : matchCount === 0 ? (
         <div className="empty-state" style={{ padding: '28px 0' }}>
-          <span className="icon" style={{ color: 'var(--text-muted)' }}>🔍</span>
+          <span className="icon-badge is-round is-slate"><SearchIcon size={20} /></span>
           <p>{t('trip.noMatchingNotes')}</p>
           <button type="button" className="btn btn-ghost btn-xs" style={{ marginTop: 8 }} onClick={() => onQueryChange('')}>
             {t('trip.clearSearch')}

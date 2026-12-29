@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useI18n } from './i18n';
+import { CloseIcon } from './Icons';
 
 /**
  * Shared ProfileEdit — modal for editing member profile.
@@ -62,7 +63,7 @@ function ProfileEdit({ member, adapter, onClose, onSaved }) {
       <div className="modal" onClick={e => e.stopPropagation()}>
         <div className="modal-header">
           <h2 className="modal-title">{t('profile.title')}</h2>
-          <button className="modal-close" onClick={onClose}>✕</button>
+          <button className="modal-close" onClick={onClose} aria-label={t('common.close')}><CloseIcon size={16} /></button>
         </div>
 
         {error && <div className="error" style={{ margin: '0 0 14px' }}>{error}</div>}

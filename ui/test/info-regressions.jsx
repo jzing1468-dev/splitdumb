@@ -74,7 +74,7 @@ await test('travel 409 loads latest and saves its revision', async () => {
     if (calls.length === 1) throw Object.assign(new Error('Conflict'), { status: 409, body: { travel_plan: { ...plan, arrival_place: 'Latest', revision: 2 } } });
     return { ...plan, ...payload, revision: 3 };
   };
-  await click('Arrivals'); await click('✏️ Edit'); await input('#ns-plan-arrival-place', 'Mine'); await click('Save plan');
+  await click('Arrivals'); await click('Edit'); await input('#ns-plan-arrival-place', 'Mine'); await click('Save plan');
   await click('Load latest');
   assert(document.querySelector('#ns-plan-arrival-place').value === 'Latest', 'Latest content missing');
   await click('Save plan'); assert(calls[1].expected_revision === 2, 'Latest revision missing');
@@ -100,13 +100,13 @@ await test('form maxlength matches server limits', async () => {
 });
 await test('stay edit revision is not upgraded by background refetch', async () => {
   await setup({ stay: { id: 'stay', title: 'Base', revision: 1 } });
-  await click('✏️ Edit'); await input('#ns-stay-title', 'My draft');
+  await click('Edit'); await input('#ns-stay-title', 'My draft');
   props.info = { ...props.info, stay: { id: 'stay', title: 'Remote', revision: 2 } }; render(); await tick();
   await click('Save stay'); assert(calls[0].expected_revision === 1, 'Draft revision silently upgraded');
 });
 await test('travel edit revision is not upgraded by background refetch', async () => {
   const plan = { id: 'plan', member_id: member.id, arrival_place: 'Base', revision: 1 };
-  await setup({ travel_plans: [plan] }); await click('Arrivals'); await click('✏️ Edit');
+  await setup({ travel_plans: [plan] }); await click('Arrivals'); await click('Edit');
   await input('#ns-plan-arrival-place', 'My draft');
   props.info = { ...props.info, travel_plans: [{ ...plan, arrival_place: 'Remote', revision: 2 }] }; render(); await tick();
   await click('Save plan'); assert(calls[0].expected_revision === 1, 'Draft revision silently upgraded');
@@ -129,7 +129,7 @@ await test('list edit locks during save, retains failed draft and original revis
   await setup({ lists: [list] });
   let reject;
   props.adapter.updateList = (id, payload) => { calls.push(payload); return new Promise((resolve, r) => { reject = r; }); };
-  await click('Lists'); await click('✏️ Edit'); await input('#ns-list-title-list', 'Mine');
+  await click('Lists'); await click('Edit'); await input('#ns-list-title-list', 'Mine');
   props.info = { ...props.info, lists: [{ ...list, title: 'Remote', revision: 2 }] }; render(); await tick();
   await click('Save');
   const locked = document.querySelector('#ns-list-title-list').matches(':disabled');
@@ -156,7 +156,7 @@ await test('item addition locks its input, blocks duplicate requests, and accept
 });
 await test('section navigation retains existing list edits and add-item drafts', async () => {
   await setup({ lists: [{ id: 'list', title: 'Groceries', revision: 1, items: [] }] });
-  await click('Lists'); await input('.ns-item-add input', 'Milk'); await click('✏️ Edit');
+  await click('Lists'); await input('.ns-item-add input', 'Milk'); await click('Edit');
   await input('#ns-list-title-list', 'Revised groceries');
   await click('Stay'); await click('Lists');
   assert(document.querySelector('#ns-list-title-list').value === 'Revised groceries', 'Existing-list edit lost');

@@ -10,6 +10,32 @@ import ConfirmDialog from './ConfirmDialog';
 import GroupInfoSheet, { isStayFilled } from './GroupInfoSheet';
 import { stripNoteMarkdown } from './noteSearch';
 import MoneyFlowAudit from './MoneyFlowAudit';
+import { computeSettlementReadiness, formatRelativeTime, parseDbTimestampMs } from './settlementReadiness';
+import {
+  ProgressRingIcon,
+  CheckCircleIcon,
+  FilledCheckCircleIcon,
+  RefreshIcon,
+  ChevronDownIcon,
+  CloseIcon,
+  MoreHorizontalIcon,
+  SearchIcon,
+  ArrowLeftRightIcon,
+  SunIcon,
+  MoonIcon,
+  LinkIcon,
+  TrashIcon,
+  PencilIcon,
+  PaperclipIcon,
+  PinIcon,
+  HistoryIcon,
+  CompassIcon,
+  CheckIcon,
+  AlertTriangleIcon,
+  ClockIcon,
+  WalletIcon,
+  CategoryIcon,
+} from './Icons';
 import { copyText } from './clipboard';
 import { useI18n } from './i18n';
 
@@ -38,7 +64,7 @@ const AUDIT_BADGE_STYLES = {
   create:      { bg: 'rgba(22, 163, 74, 0.14)', color: 'var(--green)' },
   confirmed:   { bg: 'rgba(22, 163, 74, 0.14)', color: 'var(--green)' },
   update:      { bg: 'rgba(59, 130, 246, 0.14)', color: 'var(--accent)' },
-  disputed:    { bg: 'rgba(217, 119, 6, 0.16)', color: '#b45309' },
+  disputed:    { bg: 'rgba(217, 119, 6, 0.16)', color: 'var(--amber-text)' },
   unconfirmed: { bg: 'var(--surface2)', color: 'var(--text-dim)' },
   delete:      { bg: 'rgba(220, 38, 38, 0.14)', color: 'var(--red)' },
   other:       { bg: 'var(--surface2)', color: 'var(--text-dim)' },
@@ -113,7 +139,7 @@ function describeAuditEntry(entry, members, baseCurrency = DEFAULT_CURRENCY, t =
       subDetails.push(t('gp.auditWasStatus', { status: strVal(ch.previous_status) }));
     }
   } else if (type === 'settlement_attachment') {
-    primaryDetail = ch.filename ? `📎 ${strVal(ch.filename)}` : '';
+    primaryDetail = ch.filename ? strVal(ch.filename) : '';
     if (action === 'upload') {
       badgeText = t('gp.auditProofAdded');
       badgeKind = 'create';
@@ -176,9 +202,11 @@ function describeAuditEntry(entry, members, baseCurrency = DEFAULT_CURRENCY, t =
     if (action === 'create') { badgeText = t('gp.auditAdded'); badgeKind = 'create'; summary = t('gp.auditSumMemAdded'); }
     else if (action === 'update') { badgeText = t('gp.auditUpdated'); badgeKind = 'update'; summary = t('gp.auditSumMemUpdated'); }
     else if (action === 'delete') { badgeText = t('gp.auditRemoved'); badgeKind = 'delete'; summary = t('gp.auditSumMemRemoved'); }
+    else if (action === 'expenses_done') { badgeText = t('gp.auditExpensesDone'); badgeKind = 'confirmed'; summary = t('gp.auditSumExpensesDone'); }
+    else if (action === 'expenses_undone') { badgeText = t('gp.auditExpensesUndone'); badgeKind = 'unconfirmed'; summary = t('gp.auditSumExpensesUndone'); }
     if (ch.name) {
       primaryDetail = strVal(ch.name);
-      const otherKeys = Object.keys(ch).filter(k => k !== 'name' && k !== 'group_code');
+      const otherKeys = Object.keys(ch).filter(k => k !== 'name' && k !== 'group_code' && action !== 'expenses_done' && action !== 'expenses_undone');
       if (otherKeys.length > 0) subDetails.push(t('gp.auditUpdatedFields', { fields: otherKeys.join(', ') }));
     } else {
       primaryDetail = Object.keys(ch).filter(k => k !== 'group_code').join(', ');
@@ -195,7 +223,7 @@ function describeAuditEntry(entry, members, baseCurrency = DEFAULT_CURRENCY, t =
     badgeText = action === 'upload' ? t('gp.auditUploaded') : t('gp.auditDeleted');
     badgeKind = action === 'upload' ? 'create' : 'delete';
     summary = action === 'upload' ? t('gp.auditSumAttUploaded') : t('gp.auditSumAttDeleted');
-    primaryDetail = ch.filename ? `📎 ${strVal(ch.filename)}` : '';
+    primaryDetail = ch.filename ? strVal(ch.filename) : '';
   } else if (type === 'group') {
     badgeText = action;
     badgeKind = action === 'delete' ? 'delete' : action === 'create' ? 'create' : 'update';
@@ -276,6 +304,7 @@ function GroupPage({
   const [showAddExpense, setShowAddExpense] = useState(false);
   const [editingExpenseId, setEditingExpenseId] = useState(null);
   const [duplicateExpenseId, setDuplicateExpenseId] = useState(null);
+  const [addExpenseDraft, setAddExpenseDraft] = useState(null);
   const [copiedSummary, setCopiedSummary] = useState(false);
   const [mobilePeopleOpen, setMobilePeopleOpen] = useState(true);
   const [mobileSubgroupsOpen, setMobileSubgroupsOpen] = useState(true);
@@ -311,8 +340,18 @@ function GroupPage({
   // Styled replacement for native confirm(): { title, message, confirmLabel, action }
   const [confirmDialog, setConfirmDialog] = useState(null);
   const [uploadingProofId, setUploadingProofId] = useState(null);
-  const askConfirm = (title, message, action, confirmLabel = 'Confirm') =>
-    setConfirmDialog({ title, message, action, confirmLabel });
+  const [showReadinessPanel, setShowReadinessPanel] = useState(false);
+  const [togglingDoneId, setTogglingDoneId] = useState(null);
+  const [doneExpensePrompt, setDoneExpensePrompt] = useState(null);
+  const askConfirm = (title, message, action, confirmLabel = 'Confirm', opts = {}) =>
+    setConfirmDialog({
+      title,
+      message,
+      action,
+      confirmLabel,
+      destructive: opts.destructive !== undefined ? opts.destructive : true,
+      showTrash: Boolean(opts.showTrash),
+    });
 
   const baseCurrency = group?.base_currency || DEFAULT_CURRENCY;
   const currencyMode = group?.currency_mode === 'variable' ? 'variable' : 'fixed';
@@ -339,10 +378,22 @@ function GroupPage({
   }, [theme]);
 
   useEffect(() => {
-    if (features.auditLog && tab === 'expenses' && activitySub === 'history') {
+    if (features.auditLog && (tab === 'debts' || (tab === 'expenses' && activitySub === 'history'))) {
       onHistoryOpen?.();
     }
   }, [features.auditLog, tab, activitySub, onHistoryOpen]);
+
+  useEffect(() => {
+    if (!doneExpensePrompt) return undefined;
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setDoneExpensePrompt(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [doneExpensePrompt]);
 
   useEffect(() => {
     if (!showMoreMenu) return;
@@ -361,6 +412,15 @@ function GroupPage({
       document.removeEventListener('keydown', onKeyDown);
     };
   }, [showMoreMenu]);
+
+  useEffect(() => {
+    if (!showReadinessPanel) return;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setShowReadinessPanel(false);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [showReadinessPanel]);
 
   useLayoutEffect(() => {
     if (!showMoreMenu) return;
@@ -386,13 +446,31 @@ function GroupPage({
     return () => window.removeEventListener('resize', clampMenu);
   }, [showMoreMenu, lang]);
 
+  const prevMemberIdsRef = useRef((members || []).map(m => m.id));
   useEffect(() => {
-    const validIds = new Set((members || []).map(m => m.id));
+    const nextIds = (members || []).map(m => m.id);
+    const validIds = new Set(nextIds);
+    const prevAllIds = prevMemberIdsRef.current;
+    prevMemberIdsRef.current = nextIds;
     setQaMembers(prev => {
+      const wasEveryone = prevAllIds.length === 0 || (prev.length === prevAllIds.length && prevAllIds.every(id => prev.includes(id)));
+      if (wasEveryone) return nextIds;
       const kept = prev.filter(id => validIds.has(id));
-      return kept.length > 0 ? kept : (members || []).map(m => m.id);
+      return kept.length > 0 ? kept : nextIds;
     });
   }, [members]);
+
+  useEffect(() => {
+    setQaDesc('');
+    setQaAmt('');
+    setQaError('');
+    setQaShowPicker(false);
+    setQaExpanded(false);
+    setAddExpenseDraft(null);
+    const nextIds = (members || []).map(m => m.id);
+    prevMemberIdsRef.current = nextIds;
+    setQaMembers(nextIds);
+  }, [group?.code]);
 
   // Hooks must be called unconditionally (before any early return)
   const filteredExpenses = useMemo(() => {
@@ -547,6 +625,29 @@ function GroupPage({
     return { categories, people };
   }, [expenses, members, balances, totalSpent]);
 
+  const actorMember = useMemo(
+    () => (members || []).find(m => m.id === actor?.id) || null,
+    [members, actor?.id]
+  );
+  const isActorDirectlyDone = Boolean(actorMember?.expenses_done_at);
+  const readiness = useMemo(
+    () => computeSettlementReadiness({
+      members: members || [],
+      subgroups: subgroups || [],
+      expenses: expenses || [],
+      settlements: settlements || [],
+      transactions: transactions || [],
+      expensesUpdatedAt: group?.expenses_updated_at || null,
+    }),
+    [members, subgroups, expenses, settlements, transactions, group?.expenses_updated_at]
+  );
+
+  useEffect(() => {
+    if (readiness.phase === 'empty' && showReadinessPanel) {
+      setShowReadinessPanel(false);
+    }
+  }, [readiness.phase, showReadinessPanel]);
+
   // If no actor, show identity picker
   if (!actor) {
     return (
@@ -628,7 +729,7 @@ function GroupPage({
         await adapter.deleteExpense(id);
         if (refreshLedger) refreshLedger();
       } catch (err) { setError(err.message); }
-    }, `🗑 ${t('common.delete')}`);
+    }, t('common.delete'), { destructive: true, showTrash: true });
   };
 
   const confirmSettlement = async (id) => {
@@ -669,7 +770,7 @@ function GroupPage({
         await adapter.unconfirmSettlement(id);
         if (refreshLedger) refreshLedger();
       } catch (err) { setError(err.message); }
-    }, t('gp.unconfirmBtn'));
+    }, t('gp.unconfirmBtn'), { destructive: false, showTrash: false });
   };
 
   const disputeSettlement = async (id) => {
@@ -685,7 +786,7 @@ function GroupPage({
         await adapter.cancelSettlement(id);
         if (refreshLedger) refreshLedger();
       } catch (err) { setError(err.message); }
-    }, `🗑 ${t('common.cancel')}`);
+    }, t('gp.removeRecord'), { destructive: true, showTrash: true });
   };
 
   // Pending (unconfirmed) payments keyed by "fromId|toId" — shown inline on debt rows
@@ -796,8 +897,8 @@ function GroupPage({
                   if (e.key === 'Escape') setEditingGroupName(false);
                 }}
               />
-              <button className="btn btn-primary btn-xs" onClick={saveGroupName} title="Save name">✓</button>
-              <button className="btn btn-ghost btn-xs" onClick={() => setEditingGroupName(false)} title="Cancel">✗</button>
+              <button className="btn btn-primary btn-xs" onClick={saveGroupName} title="Save name" aria-label="Save name"><CheckIcon size={12} /></button>
+              <button className="btn btn-ghost btn-xs" onClick={() => setEditingGroupName(false)} title="Cancel" aria-label="Cancel"><CloseIcon size={12} /></button>
             </span>
           ) : (
             <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -805,13 +906,13 @@ function GroupPage({
               {adapter.updateGroup && (
                 <button className="btn btn-ghost btn-xs" onClick={startEditGroupName} disabled={savingGroupName}
                   title="Rename group" aria-label="Rename group"
-                  style={{ padding: '2px 8px', fontSize: '0.72rem' }}>✏️ Rename</button>
+                  style={{ padding: '2px 8px', fontSize: '0.72rem' }}><PencilIcon size={12} /><span>Rename</span></button>
               )}
             </span>
           )}
           <div className="group-header-sub">
             <code>{group?.code}</code>
-            <button className="copy-btn" onClick={copyCode}>{copied ? '✓' : '🔗'}</button>
+            <button className="copy-btn" onClick={copyCode} aria-label="Copy group code">{copied ? <CheckIcon size={12} /> : <LinkIcon size={12} />}</button>
           </div>
         </div>
         <div className="group-header-actions">
@@ -820,8 +921,8 @@ function GroupPage({
               askConfirm('Delete group', `Delete the entire group "${group?.name}"? All expenses, splits and settlements will be removed. This cannot be undone.`, async () => {
                 try { await adapter.deleteGroup(); if (onLeave) onLeave(); }
                 catch (err) { setError(err.message); }
-              }, '🗑 Delete group');
-            }} title="Delete group">🗑 Delete</button>
+              }, 'Delete group', { destructive: true, showTrash: true });
+            }} title="Delete group"><TrashIcon size={13} /><span>Delete</span></button>
           )}
           {onLeave && (
             <button className="btn btn-sm btn-ghost" onClick={onLeave}>← Home</button>
@@ -847,10 +948,10 @@ function GroupPage({
         const summary = counts ? (parts.length > 0 ? parts.join(' · ') : 'Group info') : 'Group info';
         return (
           <button type="button" className="notes-strip" aria-label="Group info" onClick={() => setShowInfo(true)}>
-            <span className="notes-pill">🧭 Group info</span>
+            <span className="notes-pill inline-icon" style={{ gap: 4 }}><CompassIcon size={12} /><span>Group info</span></span>
             {pinnedPreview ? (
               <>
-                <span className="notes-preview-pin">📌</span>
+                <span className="notes-preview-pin" style={{ display: 'inline-flex', alignItems: 'center' }}><PinIcon size={12} /></span>
                 <span className="notes-preview-txt">{pinnedPreview}</span>
               </>
             ) : (
@@ -894,18 +995,35 @@ function GroupPage({
         </div>
         <div className="hero-cta">
           <button className="hero-btn-settle" onClick={() => setTab('debts')}>Settle up →</button>
-          <button className="hero-btn-add" onClick={() => { setEditingExpenseId(null); setShowAddExpense(true); }}>+ Expense</button>
+          <button className="hero-btn-add" onClick={() => { setEditingExpenseId(null); setDuplicateExpenseId(null); setAddExpenseDraft(null); setShowAddExpense(true); }}>+ Expense</button>
         </div>
       </div>
     );
   };
 
   const copySettlementSummary = async () => {
-    const lines = [`${group?.name || 'Trip'} — Total spent: ${fmtMoney(totalSpent)}`];
+    const lines = [t('gp.summaryHeader', { name: group?.name || 'Trip', total: fmtMoney(totalSpent) })];
+    if (adapter?.setMemberExpensesDone && readiness.phase !== 'empty' && !readiness.allSettled) {
+      if (readiness.phase === 'ready') {
+        lines.push(t('gp.readinessSummaryReady'));
+      } else if (readiness.phase === 'ready_updated') {
+        lines.push(t('gp.readinessSummaryReadyUpdated'));
+      } else if (readiness.phase === 'collecting_updated') {
+        lines.push(t('gp.readinessSummaryCollectingUpdated', {
+          done: readiness.confirmedMembers.length,
+          total: readiness.trackedMembers.length,
+        }));
+      } else {
+        lines.push(t('gp.readinessSummaryCollecting', {
+          done: readiness.confirmedMembers.length,
+          total: readiness.trackedMembers.length,
+        }));
+      }
+    }
     if ((transactions || []).length === 0) {
-      lines.push('', 'Everyone is all settled!');
+      lines.push('', t('gp.summaryAllSettled'));
     } else {
-      lines.push('', 'Who owes whom:');
+      lines.push('', t('gp.summaryWhoOwes'));
       (transactions || []).forEach(d => {
         const toMember = members?.find(m => m.id === d.to.id);
         const payHints = [];
@@ -915,10 +1033,10 @@ function GroupPage({
         const convPart = isSettleConverting
           ? ` (≈ ${formatMoney(Math.round(d.amount * parsedSettleRate * 100) / 100, settleTargetCurrency)})`
           : '';
-        lines.push(`• ${d.from.name} pays ${d.to.name} ${fmtMoney(d.amount)}${convPart}${suffix}`);
+        lines.push(`${t('gp.summaryPaysLine', { from: d.from.name, to: d.to.name, amount: fmtMoney(d.amount) })}${convPart}${suffix}`);
       });
       if (isSettleConverting) {
-        lines.push('', `Rate: 1 ${baseCurrency} = ${parsedSettleRate} ${settleTargetCurrency}`);
+        lines.push('', t('gp.summaryRate', { base: baseCurrency, rate: parsedSettleRate, target: settleTargetCurrency }));
       }
     }
     const ok = await copyText(lines.join('\n'));
@@ -974,7 +1092,7 @@ function GroupPage({
         onClick={() => setMobilePeopleOpen(v => !v)}
       >
         <span>Members ({members?.length || 0})</span>
-        <span>{mobilePeopleOpen ? '▾' : '▸'}</span>
+        <ChevronDownIcon size={11} className={mobilePeopleOpen ? '' : 'chev-rot-right'} />
       </button>
       <div className={`people-grid ${mobilePeopleOpen ? '' : 'mobile-collapsed'}`}>
       {members?.map(m => {
@@ -996,7 +1114,7 @@ function GroupPage({
               )}
             </span>
             {features.admin && isAdmin && adapter.removeMember && (
-              <button className="action-btn pcard-remove" onClick={() => removeMember(m.id, m.name)} title={`Remove ${m.name}`}>✕</button>
+              <button className="action-btn pcard-remove" onClick={() => removeMember(m.id, m.name)} title={`Remove ${m.name}`} aria-label={`Remove ${m.name}`}><CloseIcon size={12} /></button>
             )}
           </span>
         );
@@ -1005,8 +1123,8 @@ function GroupPage({
         <span className="pcard pcard-add-form">
           <input className="form-input" style={{ padding: '4px 8px', fontSize: '0.8rem' }} placeholder="Name" value={newMember} onChange={e => setNewMember(e.target.value)} maxLength={30}
             onKeyDown={e => e.key === 'Enter' && addMember()} autoFocus />
-          <button className="btn btn-primary btn-xs" onClick={addMember}>✓</button>
-          <button className="btn btn-ghost btn-xs" onClick={() => { setShowAddMember(false); setNewMember(''); }}>✗</button>
+          <button className="btn btn-primary btn-xs" onClick={addMember} aria-label="Add member"><CheckIcon size={12} /></button>
+          <button className="btn btn-ghost btn-xs" onClick={() => { setShowAddMember(false); setNewMember(''); }} aria-label="Cancel"><CloseIcon size={12} /></button>
         </span>
       ) : (
         <button className="pcard pcard-add" onClick={() => setShowAddMember(true)}>+ Add member</button>
@@ -1020,21 +1138,25 @@ function GroupPage({
   const editingExpense = editingExpenseId ? expenses?.find(e => e.id === editingExpenseId) : null;
   const hasTripTab = Boolean(Array.isArray(notes) && adapter?.addNote);
 
-  const handleQuickAdd = async (ev) => {
-    ev.preventDefault();
+  const handleToggleMemberDone = async (memberId, nextDone) => {
+    if (!adapter?.setMemberExpensesDone || !memberId || togglingDoneId) return;
+    setTogglingDoneId(memberId);
+    setError('');
+    try {
+      await adapter.setMemberExpensesDone(memberId, nextDone);
+      if (refreshLedger) await Promise.resolve(refreshLedger());
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setTogglingDoneId(null);
+    }
+  };
+
+  const submitQuickAdd = async (clearActorDone = false) => {
     const desc = qaDesc.trim();
     const amt = parseFloat(qaAmt);
-    const missing = [];
-    if (!desc) missing.push(t('exp.errDescRequired'));
-    if (!amt || amt <= 0) missing.push(t('exp.errAmountRequired', { symbol: getCurrencySymbol(baseCurrency) }));
-    if (qaMembers.length === 0) missing.push(t('exp.errSplitAmongRequired'));
-    if (missing.length > 0) {
-      setQaError(missing.join(' · '));
-      setQaExpanded(true);
-      return;
-    }
     const payerId = actor?.id || members?.[0]?.id;
-    if (!payerId) return;
+    if (!payerId || !desc || !Number.isFinite(amt) || amt <= 0 || qaMembers.length === 0) return;
 
     // Automatically apply head-of-household billing for any head subgroups included in qaMembers
     const activeHeadIds = (subgroups || [])
@@ -1054,6 +1176,7 @@ function GroupPage({
         date: new Date().toISOString().split('T')[0],
       };
       if (activeHeadIds.length > 0) payload.head_subgroup_ids = activeHeadIds;
+      if (clearActorDone) payload.clear_actor_done = true;
       await adapter.addExpense(payload);
       setQaDesc('');
       setQaAmt('');
@@ -1066,6 +1189,29 @@ function GroupPage({
     } finally {
       setQaSaving(false);
     }
+  };
+
+  const handleQuickAdd = async (ev) => {
+    ev.preventDefault();
+    const desc = qaDesc.trim();
+    const amt = parseFloat(qaAmt);
+    const missing = [];
+    if (!desc) missing.push(t('exp.errDescRequired'));
+    if (!Number.isFinite(amt) || amt <= 0) missing.push(t('exp.errAmountRequired', { symbol: getCurrencySymbol(baseCurrency) }));
+    if (qaMembers.length === 0) missing.push(t('exp.errSplitAmongRequired'));
+    if (missing.length > 0) {
+      setQaError(missing.join(' · '));
+      setQaExpanded(true);
+      return;
+    }
+    if (isActorDirectlyDone && adapter?.setMemberExpensesDone) {
+      setDoneExpensePrompt({
+        onKeep: () => submitQuickAdd(false),
+        onUncheck: () => submitQuickAdd(true),
+      });
+      return;
+    }
+    await submitQuickAdd(false);
   };
 
   const handleQuickMarkPaid = async (d) => {
@@ -1145,7 +1291,7 @@ function GroupPage({
               <h1 className="shell-title">{group?.name}</h1>
               {resolvedShareUrl ? (
                 <button type="button" className="shell-code-pill" onClick={copyCode} title={t('gp.copyInvite')}>
-                  {copied ? t('gp.copiedLink') : (shareUrlProp !== undefined ? t('gp.copyInvite') : group?.code)}
+                  {copied ? <><CheckIcon size={12} /><span>{t('gp.copiedLink')}</span></> : (shareUrlProp !== undefined ? t('gp.copyInvite') : group?.code)}
                 </button>
               ) : (
                 <span className="shell-code-pill" style={{ opacity: 0.7, cursor: 'default' }} title={t('gp.invitesPaused')}>
@@ -1181,7 +1327,7 @@ function GroupPage({
               aria-expanded={showMoreMenu}
               onClick={() => setShowMoreMenu(v => !v)}
             >
-              ⋯
+              <MoreHorizontalIcon size={16} />
             </button>
             {showMoreMenu && (
               <div className="shell-more-menu" role="menu" ref={moreMenuPanelRef}>
@@ -1191,7 +1337,7 @@ function GroupPage({
                   onClick={() => { setTheme(th => (th === 'dark' ? 'light' : 'dark')); setShowMoreMenu(false); }}
                 >
                   <span>{theme === 'dark' ? t('nav.light') : t('nav.dark')}</span>
-                  <span style={{ opacity: 0.6 }}>{theme === 'dark' ? '☀️' : '🌙'}</span>
+                  <span style={{ opacity: 0.65, display: 'inline-flex' }}>{theme === 'dark' ? <SunIcon size={14} /> : <MoonIcon size={14} />}</span>
                 </button>
                 {onLeave && (
                   <button
@@ -1276,31 +1422,116 @@ function GroupPage({
 
       {extraHeader}
 
-      {/* Color-Coded Balance Header */}
-      <section className={`shell-balance-header ${actorBal > 0.005 ? 'is-owed' : actorBal < -0.005 ? 'is-owe' : 'is-square'}`}>
-        <div>
-          <div className="shell-balance-label">
-            {actorBal > 0.005 ? t('gp.youAreOwed') : actorBal < -0.005 ? t('gp.youOwe') : t('gp.allSquare')}
-          </div>
-          <div className={`shell-balance-amt ${actorBal > 0.005 ? 'balance-positive' : actorBal < -0.005 ? 'balance-negative' : 'balance-zero'}`}>
-            {fmtSigned(actorBal)}
-          </div>
-          <div className="shell-balance-sub">
-            {t('gp.balanceSub', { total: fmtMoney(totalSpent), count: members?.length || 0 })}
-          </div>
-        </div>
-        <button
-          type="button"
-          className={`btn btn-sm ${Math.abs(actorBal) < 0.005 ? 'btn-secondary' : 'btn-primary'}`}
-          style={{ borderRadius: '999px', padding: '8px 16px' }}
-          onClick={() => {
-            if (adapter?.addSettlement) setShowAddSettlement(true);
-            else setTab('debts');
-          }}
-        >
-          {t('gp.settleUp')}
-        </button>
-      </section>
+      {/* Color-Coded Balance Header (Design B — Unified Segmented Action Capsule + Style 1 SVG icons) */}
+      {(() => {
+        const hasReadiness = Boolean(adapter?.setMemberExpensesDone) && readiness.phase !== 'empty';
+        const doneCount = readiness.confirmedMembers.length;
+        const totalTracked = readiness.trackedMembers.length;
+        const actorDepEntry = actorMember
+          ? readiness.coveredDependents.find(d => d.member.id === actorMember.id)
+          : null;
+        const actorToggleBusy = Boolean(actorMember && togglingDoneId === actorMember.id);
+        const showAdaptiveDoneBtn = Boolean(
+          hasReadiness && readiness.phase !== 'settled' && actorMember && !isActorDirectlyDone && !actorDepEntry?.headDone
+        );
+
+        let chipClass = '';
+        let chipIcon = <ProgressRingIcon done={doneCount} total={totalTracked} size={13.5} />;
+        let chipLabel = t('gp.readinessCollectingChip', { done: doneCount, total: totalTracked });
+        if (readiness.phase === 'settled') {
+          chipClass = 'is-settled';
+          chipIcon = <FilledCheckCircleIcon size={13.5} />;
+          chipLabel = t('gp.readinessAllSettled');
+        } else if (readiness.phase === 'ready') {
+          chipClass = 'is-ready';
+          chipIcon = <CheckCircleIcon size={13.5} />;
+          chipLabel = t('gp.readinessAllConfirmed');
+        } else if (readiness.phase === 'ready_updated') {
+          chipClass = 'is-updated';
+          chipIcon = <RefreshIcon size={13.5} />;
+          chipLabel = t('gp.readinessUpdated');
+        } else if (readiness.phase === 'collecting_updated') {
+          chipClass = 'is-updated';
+          chipIcon = <RefreshIcon size={13.5} />;
+          chipLabel = t('gp.readinessUpdatedCollecting', { done: doneCount, total: totalTracked });
+        }
+
+        const handleSettleClick = () => {
+          if (adapter?.addSettlement) setShowAddSettlement(true);
+          else setTab('debts');
+        };
+        const balStr = fmtSigned(actorBal);
+        const balSizeClass =
+          balStr.length >= 16 ? 'is-xs'
+            : balStr.length >= 12 ? 'is-sm'
+              : balStr.length >= 9 ? 'is-md'
+                : '';
+
+        return (
+          <section className={`shell-balance-header ${actorBal > 0.005 ? 'is-owed' : actorBal < -0.005 ? 'is-owe' : 'is-square'}`}>
+            <div className={`shell-balance-top${showAdaptiveDoneBtn ? ' has-capsule' : ''}`}>
+              <div className="shell-balance-left">
+                <div className="shell-balance-label">
+                  {actorBal > 0.005 ? t('gp.youAreOwed') : actorBal < -0.005 ? t('gp.youOwe') : t('gp.allSquare')}
+                </div>
+                <div className={`shell-balance-amt ${actorBal > 0.005 ? 'balance-positive' : actorBal < -0.005 ? 'balance-negative' : 'balance-zero'}${balSizeClass ? ` ${balSizeClass}` : ''}`}>
+                  {balStr}
+                </div>
+              </div>
+              {showAdaptiveDoneBtn ? (
+                <div className="shell-action-capsule">
+                  <button
+                    type="button"
+                    className="shell-seg-done"
+                    data-testid="actor-done-toggle"
+                    disabled={actorToggleBusy}
+                    aria-pressed={false}
+                    onClick={() => handleToggleMemberDone(actorMember.id, true)}
+                  >
+                    <CheckCircleIcon size={13} />
+                    <span>{t('gp.readinessDoneAdding')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={Math.abs(actorBal) < 0.005 ? 'shell-seg-settle is-secondary' : 'shell-seg-settle'}
+                    onClick={handleSettleClick}
+                  >
+                    {t('gp.settleUp')}
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className={`btn btn-sm shell-settle-solo ${Math.abs(actorBal) < 0.005 ? 'btn-secondary' : 'btn-primary'}`}
+                  onClick={handleSettleClick}
+                >
+                  {t('gp.settleUp')}
+                </button>
+              )}
+            </div>
+
+            <div className="shell-balance-sub">
+              <span>{t('gp.balanceSub', { total: fmtMoney(totalSpent), count: members?.length || 0 })}</span>
+              {hasReadiness && (
+                <span data-testid="settlement-readiness-bar" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <span className="shell-sub-dot" aria-hidden="true">·</span>
+                  <button
+                    type="button"
+                    className={`shell-readiness-link ${chipClass}`}
+                    data-testid="readiness-status-btn"
+                    aria-expanded={showReadinessPanel}
+                    onClick={() => setShowReadinessPanel(true)}
+                  >
+                    {chipIcon}
+                    <span>{chipLabel}</span>
+                    <ChevronDownIcon size={11} className="shell-readiness-chev" />
+                  </button>
+                </span>
+              )}
+            </div>
+          </section>
+        );
+      })()}
 
       {/* Unified Sticky Symmetric Navigation Pill (same on desktop & mobile) */}
       <nav className="shell-dock-sticky" aria-label="Primary navigation">
@@ -1324,7 +1555,7 @@ function GroupPage({
             className="shell-dock-plus shell-dock-plus-inline"
             aria-label={t('gp.addExpense')}
             title={t('gp.addExpense')}
-            onClick={() => { setEditingExpenseId(null); setDuplicateExpenseId(null); setShowAddExpense(true); }}
+            onClick={() => { setEditingExpenseId(null); setDuplicateExpenseId(null); setAddExpenseDraft(null); setShowAddExpense(true); }}
           >
             +
           </button>
@@ -1356,7 +1587,7 @@ function GroupPage({
               {pinnedNoteObj ? (pinnedNoteObj.title || tripStripSummary) : tripStripSummary}
             </span>
           </div>
-          <span style={{ fontSize: '0.76rem', fontWeight: 600, color: '#b45309', flexShrink: 0 }}>{t('gp.openArrow')}</span>
+          <span style={{ fontSize: '0.76rem', fontWeight: 600, color: 'var(--amber-text)', flexShrink: 0 }}>{t('gp.openArrow')}</span>
         </button>
       )}
 
@@ -1371,8 +1602,9 @@ function GroupPage({
             justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap',
           }}
         >
-          <span style={{ fontSize: '0.8rem', color: '#b45309', fontWeight: 600, flex: 1, minWidth: 0 }}>
-            ⚠️ {t('gp.disputedBanner', { count: disputedSettlements.length, total: fmtMoney(disputedTotal) })}
+          <span className="shell-banner-msg" style={{ fontSize: '0.8rem', color: 'var(--amber-text)', fontWeight: 600, flex: 1, minWidth: 0 }}>
+            <AlertTriangleIcon size={14} />
+            <span>{t('gp.disputedBanner', { count: disputedSettlements.length, total: fmtMoney(disputedTotal) })}</span>
           </span>
           {tab !== 'debts' && (
             <button
@@ -1398,8 +1630,9 @@ function GroupPage({
             justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap',
           }}
         >
-          <span style={{ fontSize: '0.8rem', color: 'var(--text-dim)', fontWeight: 500, flex: 1, minWidth: 0 }}>
-            🕒 {t('gp.unconfirmedBanner', { count: pendingSettlements.length, total: fmtMoney(pendingTotal) })}
+          <span className="shell-banner-msg" style={{ fontSize: '0.8rem', color: 'var(--text-dim)', fontWeight: 500, flex: 1, minWidth: 0 }}>
+            <ClockIcon size={14} />
+            <span>{t('gp.unconfirmedBanner', { count: pendingSettlements.length, total: fmtMoney(pendingTotal) })}</span>
           </span>
           {tab !== 'debts' && (
             <button
@@ -1433,6 +1666,7 @@ function GroupPage({
               <input
                 className="shell-qa-amt"
                 type="number"
+                inputMode="decimal"
                 step="0.01"
                 min="0.01"
                 placeholder={`${getCurrencySymbol(baseCurrency)}0.00`}
@@ -1464,9 +1698,11 @@ function GroupPage({
                     style={{
                       border: 'none', borderRadius: '999px', padding: '2px 10px', cursor: 'pointer',
                       background: 'var(--accent-soft)', color: 'var(--accent-text)', fontWeight: 600, fontSize: '0.74rem',
+                      display: 'inline-flex', alignItems: 'center', gap: 4,
                     }}
                   >
-                    {qaSummaryLabel} {qaShowPicker ? '▴' : '▾'}
+                    <span>{qaSummaryLabel}</span>
+                    <ChevronDownIcon size={11} className={qaShowPicker ? 'chev-rot-up' : ''} />
                   </button>
                   {qaPerPerson > 0 && (
                     <span style={{ color: 'var(--text-dim)', fontVariantNumeric: 'tabular-nums' }}>
@@ -1503,7 +1739,17 @@ function GroupPage({
                     type="button"
                     className="btn btn-secondary btn-xs"
                     style={{ width: 'auto', padding: '3px 9px', fontSize: '0.7rem', borderRadius: '999px' }}
-                    onClick={() => { setEditingExpenseId(null); setDuplicateExpenseId(null); setShowAddExpense(true); }}
+                    onClick={() => {
+                      setEditingExpenseId(null);
+                      setDuplicateExpenseId(null);
+                      setQaError('');
+                      setAddExpenseDraft({
+                        description: qaDesc,
+                        amount: qaAmt,
+                        splitAmong: qaMembers,
+                      });
+                      setShowAddExpense(true);
+                    }}
                   >
                     {t('gp.itemizedMore')}
                   </button>
@@ -1582,7 +1828,7 @@ function GroupPage({
               {features.searchFilter && (expenses || []).length > 0 && (
                 <div className="shell-list-toolbar">
                   <div className="shell-search-wrap">
-                    <span className="shell-search-icon" aria-hidden="true">🔍</span>
+                    <span className="shell-search-icon" aria-hidden="true"><SearchIcon size={14} /></span>
                     <input
                       className="shell-search-input"
                       placeholder={t('gp.searchExpenses')}
@@ -1596,20 +1842,22 @@ function GroupPage({
                         aria-label={t('gp.clear')}
                         onClick={() => setSearchQuery('')}
                       >
-                        ✕
+                        <CloseIcon size={12} />
                       </button>
                     )}
                   </div>
                   <div className="shell-filter-row">
                     <button type="button" className={`btn btn-xs ${activeFilters.mine ? 'btn-primary' : 'btn-secondary'}`}
                       onClick={() => setActiveFilters(f => ({ ...f, mine: !f.mine }))}
-                      style={{ padding: '3px 10px', fontSize: '0.72rem', borderRadius: '999px', width: 'auto' }}>
-                      {activeFilters.mine ? `✓ ${t('gp.myExpenses')}` : t('gp.myExpenses')}
+                      style={{ padding: '3px 10px', fontSize: '0.72rem', borderRadius: '999px', width: 'auto', gap: 4 }}>
+                      {activeFilters.mine && <CheckIcon size={12} />}
+                      <span>{t('gp.myExpenses')}</span>
                     </button>
                     <button type="button" className={`btn btn-xs ${activeFilters.recent30 ? 'btn-primary' : 'btn-secondary'}`}
                       onClick={() => setActiveFilters(f => ({ ...f, recent30: !f.recent30 }))}
-                      style={{ padding: '3px 10px', fontSize: '0.72rem', borderRadius: '999px', width: 'auto' }}>
-                      {activeFilters.recent30 ? `✓ ${t('gp.last30Days')}` : t('gp.last30Days')}
+                      style={{ padding: '3px 10px', fontSize: '0.72rem', borderRadius: '999px', width: 'auto', gap: 4 }}>
+                      {activeFilters.recent30 && <CheckIcon size={12} />}
+                      <span>{t('gp.last30Days')}</span>
                     </button>
                     {Object.entries(CATEGORY_MAP).map(([key]) => {
                       const catExps = (expenses || []).filter(e => e.category === key);
@@ -1618,8 +1866,9 @@ function GroupPage({
                       return (
                         <button type="button" key={key} className={`btn btn-xs ${isActive ? 'btn-primary' : 'btn-secondary'}`}
                           onClick={() => setFilterCategory(isActive ? null : key)}
-                          style={{ padding: '3px 10px', fontSize: '0.72rem', borderRadius: '999px', width: 'auto' }}>
-                          {t(`cat.${key}`)} ({catExps.length})
+                          style={{ padding: '3px 10px', fontSize: '0.72rem', borderRadius: '999px', width: 'auto', gap: 4 }}>
+                          <CategoryIcon category={key} size={12} />
+                          <span>{t(`cat.${key}`)} ({catExps.length})</span>
                         </button>
                       );
                     })}
@@ -1672,8 +1921,8 @@ function GroupPage({
                         onClick={() => setExpandedExpenseId(prev => prev === e.id ? null : e.id)}
                       >
                         <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0, flex: 1 }}>
-                          <span className="shell-cat-circle" style={{ background: catColor + '20', color: catColor }}>
-                            {catInitial}
+                          <span className="shell-cat-circle" style={{ background: `color-mix(in srgb, ${catColor} 14%, transparent)`, color: catColor }}>
+                            {e.category && CATEGORY_MAP[e.category] ? <CategoryIcon category={e.category} size={17} /> : catInitial}
                           </span>
                           <div style={{ minWidth: 0, flex: 1 }}>
                             <div style={{ fontSize: '0.9rem', fontWeight: 600, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
@@ -1709,19 +1958,24 @@ function GroupPage({
                             <div className="expense-detail-row">
                               <span className="expense-detail-label">{t('exp.category')}</span>
                               <span style={{
-                                display: 'inline-block',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 4,
                                 fontSize: '0.68rem',
                                 fontWeight: 600,
                                 color: CATEGORY_MAP[e.category]?.color || 'var(--text-muted)',
-                                background: (CATEGORY_MAP[e.category]?.color || 'var(--text-muted)') + '18',
+                                background: `color-mix(in srgb, ${CATEGORY_MAP[e.category]?.color || 'var(--text-muted)'} 14%, transparent)`,
                                 padding: '1px 8px',
                                 borderRadius: 'var(--radius-full)',
                               }}>
-                                {(() => {
-                                  const ck = `cat.${e.category}`;
-                                  const ct = t(ck);
-                                  return ct === ck ? (CATEGORY_MAP[e.category]?.label || e.category) : ct;
-                                })()}
+                                <CategoryIcon category={e.category} size={12} />
+                                <span>
+                                  {(() => {
+                                    const ck = `cat.${e.category}`;
+                                    const ct = t(ck);
+                                    return ct === ck ? (CATEGORY_MAP[e.category]?.label || e.category) : ct;
+                                  })()}
+                                </span>
                               </span>
                             </div>
                           )}
@@ -1925,15 +2179,15 @@ function GroupPage({
                           )}
                           {e.attachment_count > 0 && (
                             <div className="expense-detail-section" onClick={(ev) => ev.stopPropagation()}>
-                              <div className="expense-detail-label">{t('gp.attachmentsCount', { count: e.attachment_count })}</div>
+                              <div className="expense-detail-label inline-icon" style={{ gap: 4 }}><PaperclipIcon size={12} /><span>{t('gp.attachmentsCount', { count: e.attachment_count })}</span></div>
                               {features.attachments && AttachmentManager && (
                                 <AttachmentManager {...attachmentProps} expenseId={e.id} readOnly />
                               )}
                             </div>
                           )}
                           <div className="expense-actions-expanded" style={{ gap: 8, marginTop: 8 }}>
-                            <button className="btn btn-secondary btn-xs" style={{ width: 'auto' }} onClick={(ev) => { ev.stopPropagation(); setDuplicateExpenseId(null); setEditingExpenseId(e.id); setShowAddExpense(true); }}>{t('common.edit')}</button>
-                            <button className="btn btn-secondary btn-xs" style={{ width: 'auto' }} onClick={(ev) => { ev.stopPropagation(); setEditingExpenseId(null); setDuplicateExpenseId(e.id); setShowAddExpense(true); }}>{t('gp.duplicate')}</button>
+                            <button className="btn btn-secondary btn-xs" style={{ width: 'auto' }} onClick={(ev) => { ev.stopPropagation(); setDuplicateExpenseId(null); setAddExpenseDraft(null); setEditingExpenseId(e.id); setShowAddExpense(true); }}>{t('common.edit')}</button>
+                            <button className="btn btn-secondary btn-xs" style={{ width: 'auto' }} onClick={(ev) => { ev.stopPropagation(); setEditingExpenseId(null); setAddExpenseDraft(null); setDuplicateExpenseId(e.id); setShowAddExpense(true); }}>{t('gp.duplicate')}</button>
                             <button className="btn btn-xs" style={{ width: 'auto', marginLeft: 'auto', background: 'var(--red-dim)', color: 'var(--red)' }} onClick={(ev) => { ev.stopPropagation(); deleteExpense(e.id); }}>{t('common.delete')}</button>
                           </div>
                           </div>
@@ -1958,7 +2212,14 @@ function GroupPage({
                     {tripSummary.categories.map(cat => (
                       <div key={cat.key}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.84rem', marginBottom: 4 }}>
-                          <span style={{ fontWeight: 500 }}>{cat.label}</span>
+                          <span className="inline-icon" style={{ fontWeight: 500, gap: 6 }}>
+                            <span style={{ color: cat.color, display: 'inline-flex' }}><CategoryIcon category={cat.key} size={13} /></span>
+                            <span>{(() => {
+                              const ck = `cat.${cat.key}`;
+                              const ct = t(ck);
+                              return ct === ck ? cat.label : ct;
+                            })()}</span>
+                          </span>
                           <span style={{ fontVariantNumeric: 'tabular-nums', color: 'var(--text-dim)' }}>
                             <strong style={{ color: 'var(--text)' }}>{fmtMoney(cat.total)}</strong> ({cat.pct.toFixed(0)}%)
                           </span>
@@ -2057,8 +2318,9 @@ function GroupPage({
                             <span style={{ color: 'var(--text-muted)', fontSize: '0.72rem', flexShrink: 0 }}>{ts}</span>
                           </div>
                           {info.primaryDetail && (
-                            <div style={{ fontWeight: 600, color: 'var(--text)', fontSize: '0.82rem', paddingLeft: 2 }}>
-                              {info.primaryDetail}
+                            <div style={{ fontWeight: 600, color: 'var(--text)', fontSize: '0.82rem', paddingLeft: 2, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                              {(entry.entity_type === 'attachment' || entry.entity_type === 'settlement_attachment') && <PaperclipIcon size={12} />}
+                              <span>{info.primaryDetail}</span>
                             </div>
                           )}
                           {info.subDetails.length > 0 && (
@@ -2167,7 +2429,7 @@ function GroupPage({
                           }
                         }}
                       >
-                        {copiedPay === pairKey ? t('gp.copied') : `Zelle: ${toMember.zelle_handle}`}
+                        {copiedPay === pairKey ? <span className="inline-icon" style={{ gap: 4 }}><CheckIcon size={12} /><span>{t('gp.copied')}</span></span> : `Zelle: ${toMember.zelle_handle}`}
                       </button>
                     )}
                     {adapter?.addSettlement && (
@@ -2192,7 +2454,7 @@ function GroupPage({
                 style={{ width: 'auto' }}
                 onClick={copySettlementSummary}
               >
-                {copiedSummary ? t('gp.copiedSummary') : t('gp.copySummary')}
+                {copiedSummary ? <><CheckIcon size={12} /><span>{t('gp.copiedSummary')}</span></> : t('gp.copySummary')}
               </button>
             );
 
@@ -2231,10 +2493,10 @@ function GroupPage({
                       onClick={() => handleToggleSettleConvert(!settleConvertEnabled)}
                     >
                       {settleConvertEnabled
-                        ? `${baseCurrency} → ${settleTargetCurrency} ×`
+                        ? <span className="inline-icon" style={{ gap: 4 }}><span>{baseCurrency} → {settleTargetCurrency}</span><CloseIcon size={11} /></span>
                         : ((currencyMode === 'variable' || baseCurrency !== DEFAULT_CURRENCY)
-                            ? `${baseCurrency} ⇄ ${t('settle.convertShort')}`
-                            : `⇄ ${t('settle.convertShort')}`)}
+                            ? <span className="inline-icon" style={{ gap: 4 }}><span>{baseCurrency}</span><ArrowLeftRightIcon size={12} /><span>{t('settle.convertShort')}</span></span>
+                            : <span className="inline-icon" style={{ gap: 4 }}><ArrowLeftRightIcon size={12} /><span>{t('settle.convertShort')}</span></span>)}
                     </button>
                   ) : (
                     (currencyMode === 'variable' || baseCurrency !== DEFAULT_CURRENCY) && (
@@ -2269,9 +2531,15 @@ function GroupPage({
                 />
               ) : (
             <>
-              {allSettled && pendingSettlements.length === 0 && disputedSettlements.length === 0 ? (
+              {(expenses || []).length === 0 && (settlements || []).length === 0 ? (
+                <div className="all-settled is-empty" data-testid="settle-empty-state">
+                  <span className="icon-badge is-round is-slate"><WalletIcon size={22} /></span>
+                  <h3>{t('gp.settleEmptyTitle')}</h3>
+                  <p>{t('gp.settleEmptySub')}</p>
+                </div>
+              ) : allSettled && pendingSettlements.length === 0 && disputedSettlements.length === 0 ? (
                 <div className="all-settled">
-                  <span className="icon">🎉</span>
+                  <span className="icon-badge is-round is-green"><FilledCheckCircleIcon size={24} /></span>
                   <h3>{t('gp.allSettledTitle')}</h3>
                   <p>{t('gp.allSettledSub')}</p>
                 </div>
@@ -2315,7 +2583,7 @@ function GroupPage({
                             disabled={fetchingSettleRate}
                             onClick={() => fetchSettleRate(settleTargetCurrency)}
                           >
-                            {fetchingSettleRate ? t('currency.fetching') : `↻ ${t('currency.fetchRate')}`}
+                            {fetchingSettleRate ? t('currency.fetching') : <><RefreshIcon size={12} /><span>{t('currency.fetchRate')}</span></>}
                           </button>
                         )}
                       </div>
@@ -2338,8 +2606,9 @@ function GroupPage({
                       {myDebts.length > 0 ? (
                         myDebts.map(d => renderDebtRow(d, { highlightActor: true }))
                       ) : (
-                        <div style={{ fontSize: '0.86rem', color: 'var(--green)', fontWeight: 500, padding: '6px 0' }}>
-                          {t('gp.allSettledUpYou')}
+                        <div className="inline-icon" style={{ fontSize: '0.86rem', color: 'var(--green)', fontWeight: 500, padding: '6px 0' }}>
+                          <CheckCircleIcon size={14} />
+                          <span>{t('gp.allSettledUpYou')}</span>
                         </div>
                       )}
                     </div>
@@ -2357,8 +2626,9 @@ function GroupPage({
                   )}
                   {sortedDisputed.length > 0 && (
                     <div className="card" data-testid="disputed-settlements-card" style={{ borderColor: 'rgba(217, 119, 6, 0.45)' }}>
-                      <div className="card-title" style={{ color: '#b45309' }}>
-                        ⚠️ {t('gp.disputedSection')} ({sortedDisputed.length})
+                      <div className="card-title inline-icon" style={{ color: 'var(--amber-text)', gap: 6 }}>
+                        <AlertTriangleIcon size={14} />
+                        <span>{t('gp.disputedSection')} ({sortedDisputed.length})</span>
                       </div>
                       <div style={{ fontSize: '0.78rem', color: 'var(--text-dim)', marginBottom: 10, lineHeight: 1.4 }}>
                         {t('gp.disputedWarningNote')}
@@ -2392,18 +2662,20 @@ function GroupPage({
                                         href={adapter.getSettlementAttachmentUrl ? adapter.getSettlementAttachmentUrl(a.id) : '#'}
                                         target="_blank"
                                         rel="noopener noreferrer"
-                                        style={{ color: 'var(--accent)', textDecoration: 'none', maxWidth: 140, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                                        style={{ color: 'var(--accent)', textDecoration: 'none', maxWidth: 140, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', gap: 4 }}
                                       >
-                                        📎 {a.filename}
+                                        <PaperclipIcon size={11} />
+                                        <span>{a.filename}</span>
                                       </a>
                                       {adapter.deleteSettlementAttachment && (
                                         <button
                                           type="button"
                                           onClick={() => handleDeleteSettlementProof(a.id)}
                                           title={t('gp.deleteProof')}
-                                          style={{ border: 'none', background: 'none', color: 'var(--text-muted)', cursor: 'pointer', padding: 0, fontSize: '0.75rem', lineHeight: 1 }}
+                                          aria-label={t('gp.deleteProof')}
+                                          style={{ border: 'none', background: 'none', color: 'var(--text-muted)', cursor: 'pointer', padding: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
                                         >
-                                          ×
+                                          <CloseIcon size={11} />
                                         </button>
                                       )}
                                     </span>
@@ -2414,7 +2686,8 @@ function GroupPage({
                             <div style={{ display: 'flex', gap: 6, flexShrink: 0, alignItems: 'center', flexWrap: 'wrap' }}>
                               {adapter.uploadSettlementAttachment && (
                                 <label className="btn btn-secondary btn-xs" style={{ width: 'auto', cursor: 'pointer', margin: 0 }}>
-                                  📎 {uploadingProofId === s.id ? t('gp.uploadingProof') : t('gp.uploadProof')}
+                                  <PaperclipIcon size={12} />
+                                  <span>{uploadingProofId === s.id ? t('gp.uploadingProof') : t('gp.uploadProof')}</span>
                                   <input
                                     type="file"
                                     accept="image/*,.pdf"
@@ -2430,7 +2703,8 @@ function GroupPage({
                               )}
                               {adapter.confirmSettlement && (
                                 <button className="btn btn-primary btn-xs" style={{ width: 'auto' }} onClick={() => confirmSettlement(s.id)} title={t('gp.confirmBtn')}>
-                                  ✓ {t('gp.confirmBtn')}
+                                  <CheckIcon size={12} />
+                                  <span>{t('gp.confirmBtn')}</span>
                                 </button>
                               )}
                               {adapter.cancelSettlement && (
@@ -2446,8 +2720,9 @@ function GroupPage({
                   )}
                   {sortedPending.length > 0 && (
                     <div className="card">
-                      <div className="card-title">
-                        🕒 {t('gp.pendingSection')} ({sortedPending.length})
+                      <div className="card-title inline-icon" style={{ gap: 6 }}>
+                        <ClockIcon size={14} />
+                        <span>{t('gp.pendingSection')} ({sortedPending.length})</span>
                       </div>
                       <div style={{ fontSize: '0.78rem', color: 'var(--text-dim)', marginBottom: 10, lineHeight: 1.4 }}>
                         {t('gp.pendingWarningNote')}
@@ -2481,18 +2756,20 @@ function GroupPage({
                                         href={adapter.getSettlementAttachmentUrl ? adapter.getSettlementAttachmentUrl(a.id) : '#'}
                                         target="_blank"
                                         rel="noopener noreferrer"
-                                        style={{ color: 'var(--accent)', textDecoration: 'none', maxWidth: 140, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                                        style={{ color: 'var(--accent)', textDecoration: 'none', maxWidth: 140, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', gap: 4 }}
                                       >
-                                        📎 {a.filename}
+                                        <PaperclipIcon size={11} />
+                                        <span>{a.filename}</span>
                                       </a>
                                       {adapter.deleteSettlementAttachment && (
                                         <button
                                           type="button"
                                           onClick={() => handleDeleteSettlementProof(a.id)}
                                           title={t('gp.deleteProof')}
-                                          style={{ border: 'none', background: 'none', color: 'var(--text-muted)', cursor: 'pointer', padding: 0, fontSize: '0.75rem', lineHeight: 1 }}
+                                          aria-label={t('gp.deleteProof')}
+                                          style={{ border: 'none', background: 'none', color: 'var(--text-muted)', cursor: 'pointer', padding: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
                                         >
-                                          ×
+                                          <CloseIcon size={11} />
                                         </button>
                                       )}
                                     </span>
@@ -2503,7 +2780,8 @@ function GroupPage({
                             <div style={{ display: 'flex', gap: 4, flexShrink: 0, alignItems: 'center', flexWrap: 'wrap' }}>
                               {adapter.uploadSettlementAttachment && (
                                 <label className="btn btn-secondary btn-xs" style={{ width: 'auto', cursor: 'pointer', margin: 0 }}>
-                                  📎 {uploadingProofId === s.id ? t('gp.uploadingProof') : t('gp.uploadProof')}
+                                  <PaperclipIcon size={12} />
+                                  <span>{uploadingProofId === s.id ? t('gp.uploadingProof') : t('gp.uploadProof')}</span>
                                   <input
                                     type="file"
                                     accept="image/*,.pdf"
@@ -2519,8 +2797,8 @@ function GroupPage({
                               )}
                               {adapter.confirmSettlement && (
                                 <>
-                                  <button className="btn btn-primary btn-xs" onClick={() => confirmSettlement(s.id)} title="Confirm">✓</button>
-                                  <button className="btn btn-secondary btn-xs" onClick={() => disputeSettlement(s.id)} title="Dispute">✗</button>
+                                  <button className="btn btn-primary btn-xs" onClick={() => confirmSettlement(s.id)} title={t('gp.confirmBtn')} aria-label={t('gp.confirmBtn')}><CheckIcon size={12} /></button>
+                                  <button className="btn btn-secondary btn-xs" onClick={() => disputeSettlement(s.id)} title={t('gp.disputedBadge')} aria-label={t('gp.disputedBadge')}><CloseIcon size={12} /></button>
                                 </>
                               )}
                               {adapter.cancelSettlement && (
@@ -2540,7 +2818,10 @@ function GroupPage({
                 return (
                   <div className="card">
                     <div className="card-title" style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }} onClick={() => setShowConfirmed(v => !v)}>
-                      <span>{t('gp.confirmedCount', { count: confirmedList.length })} {showConfirmed ? '▾' : '▸'}</span>
+                      <span className="inline-icon" style={{ gap: 6 }}>
+                        <span>{t('gp.confirmedCount', { count: confirmedList.length })}</span>
+                        <ChevronDownIcon size={11} className={showConfirmed ? '' : 'chev-rot-right'} />
+                      </span>
                     </div>
                     {showConfirmed && confirmedList.map(s => {
                       const fromName = s.from_name || members?.find(m => m.id === (s.from_id || s.fromId))?.name || '?';
@@ -2566,9 +2847,10 @@ function GroupPage({
                                     href={adapter.getSettlementAttachmentUrl ? adapter.getSettlementAttachmentUrl(a.id) : '#'}
                                     target="_blank"
                                     rel="noopener noreferrer"
-                                    style={{ fontSize: '0.72rem', background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: '999px', padding: '2px 8px', color: 'var(--accent)', textDecoration: 'none', maxWidth: 150, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                                    style={{ fontSize: '0.72rem', background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: '999px', padding: '2px 8px', color: 'var(--accent)', textDecoration: 'none', maxWidth: 150, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', gap: 4 }}
                                   >
-                                    📎 {a.filename}
+                                    <PaperclipIcon size={11} />
+                                    <span>{a.filename}</span>
                                   </a>
                                 ))}
                               </div>
@@ -2577,7 +2859,8 @@ function GroupPage({
                           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0, flexWrap: 'wrap' }}>
                             {adapter.uploadSettlementAttachment && (
                               <label className="btn btn-secondary btn-xs" style={{ width: 'auto', cursor: 'pointer', margin: 0 }}>
-                                📎 {uploadingProofId === s.id ? t('gp.uploadingProof') : t('gp.uploadProof')}
+                                <PaperclipIcon size={12} />
+                                <span>{uploadingProofId === s.id ? t('gp.uploadingProof') : t('gp.uploadProof')}</span>
                                 <input
                                   type="file"
                                   accept="image/*,.pdf"
@@ -2591,7 +2874,7 @@ function GroupPage({
                                 />
                               </label>
                             )}
-                            <span className="settlement-status confirmed">✓</span>
+                            <span className="settlement-status confirmed" style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}><CheckIcon size={12} /></span>
                             {adapter.unconfirmSettlement && (
                               <button
                                 type="button"
@@ -2621,7 +2904,11 @@ function GroupPage({
                       style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6, marginBottom: showSettlementHistory ? 8 : 0 }}
                       onClick={() => setShowSettlementHistory(v => !v)}
                     >
-                      <span>📜 {t('gp.settlementHistoryTitle', { count: settlementLogs.length })} {showSettlementHistory ? '▾' : '▸'}</span>
+                      <span className="inline-icon" style={{ gap: 6 }}>
+                        <HistoryIcon size={14} />
+                        <span>{t('gp.settlementHistoryTitle', { count: settlementLogs.length })}</span>
+                        <ChevronDownIcon size={11} className={showSettlementHistory ? '' : 'chev-rot-right'} />
+                      </span>
                     </div>
                     {showSettlementHistory && (
                       settlementLogs.length === 0 ? (
@@ -2647,8 +2934,9 @@ function GroupPage({
                                   <span style={{ color: 'var(--text-muted)', fontSize: '0.72rem', flexShrink: 0 }}>{ts}</span>
                                 </div>
                                 {info.primaryDetail && (
-                                  <div style={{ fontWeight: 600, fontSize: '0.84rem', color: 'var(--text)' }}>
-                                    {info.primaryDetail}
+                                  <div style={{ fontWeight: 600, fontSize: '0.84rem', color: 'var(--text)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                                    {(entry.entity_type === 'attachment' || entry.entity_type === 'settlement_attachment') && <PaperclipIcon size={12} />}
+                                    <span>{info.primaryDetail}</span>
                                   </div>
                                 )}
                                 {info.subDetails.length > 0 && (
@@ -2799,7 +3087,7 @@ function GroupPage({
                                         await adapter.deleteSubgroup(sg.id);
                                         if (refreshLedger) refreshLedger();
                                       } catch (err) { setError(err.message); }
-                                    }, t('common.delete'));
+                                    }, t('common.delete'), { destructive: true, showTrash: true });
                                   }}
                                 >
                                   {t('common.delete')}
@@ -2971,11 +3259,269 @@ function GroupPage({
             />
           )}
 
+      {showReadinessPanel && Boolean(adapter?.setMemberExpensesDone) && readiness.phase !== 'empty' && (() => {
+        const doneCount = readiness.confirmedMembers.length;
+        const totalTracked = readiness.trackedMembers.length;
+        const lastExpRel = readiness.expensesUpdatedMs !== null
+          ? formatRelativeTime(readiness.expensesUpdatedMs, t)
+          : '';
+        const actorDepEntry = actorMember
+          ? readiness.coveredDependents.find(d => d.member.id === actorMember.id)
+          : null;
+        const actorToggleBusy = Boolean(togglingDoneId);
+        const showPinnedYou = Boolean(actorMember && readiness.phase !== 'settled');
+        const markUpToDateTargetId = actorDepEntry
+          ? (actorDepEntry.headIds.find(hid => Boolean(members?.find(m => m.id === hid)?.expenses_done_at)) || actorDepEntry.headIds[0])
+          : actorMember?.id;
+
+        let titleIcon = <ProgressRingIcon done={doneCount} total={totalTracked} size={16} />;
+        let titleTone = 'is-collecting';
+        if (readiness.phase === 'settled') {
+          titleIcon = <FilledCheckCircleIcon size={16} />;
+          titleTone = 'is-settled';
+        } else if (readiness.phase === 'ready') {
+          titleIcon = <CheckCircleIcon size={16} />;
+          titleTone = 'is-ready';
+        } else if (readiness.phase === 'ready_updated' || readiness.phase === 'collecting_updated') {
+          titleIcon = <RefreshIcon size={16} />;
+          titleTone = 'is-updated';
+        }
+
+        const otherTracked = [...readiness.unconfirmedMembers, ...readiness.confirmedMembers]
+          .filter(m => !showPinnedYou || m.id !== actorMember.id);
+        const otherDependents = readiness.coveredDependents
+          .filter(d => !showPinnedYou || d.member.id !== actorMember.id);
+
+        return (
+          <div className="modal-backdrop" onClick={() => setShowReadinessPanel(false)}>
+            <div
+              className="modal shell-readiness-modal"
+              role="dialog"
+              aria-modal="true"
+              aria-label={t('gp.readinessModalTitle')}
+              data-testid="readiness-modal"
+              onClick={e => e.stopPropagation()}
+            >
+              <div className="shell-readiness-modal-head">
+                <div>
+                  <h2 className="shell-readiness-modal-title">
+                    <span className={`shell-readiness-title-icon ${titleTone}`}>{titleIcon}</span>
+                    <span>{t('gp.readinessModalTitle')}</span>
+                  </h2>
+                  <div className="shell-readiness-modal-meta">
+                    {t('gp.readinessConfirmedCount', { done: doneCount, total: totalTracked })}
+                    {lastExpRel ? ` · ${t('gp.readinessLastExpense', { time: lastExpRel })}` : ''}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="shell-readiness-modal-close"
+                  aria-label={t('common.close')}
+                  onClick={() => setShowReadinessPanel(false)}
+                >
+                  <CloseIcon size={14} />
+                </button>
+              </div>
+
+              <div className="shell-readiness-modal-hint">
+                {t('gp.readinessPanelHint')}
+              </div>
+
+              {showPinnedYou && (() => {
+                const actorDoneRel = isActorDirectlyDone
+                  ? formatRelativeTime(parseDbTimestampMs(actorMember.expenses_done_at), t)
+                  : '';
+                const actorSub = isActorDirectlyDone
+                  ? (actorDoneRel ? t('gp.readinessConfirmedAt', { time: actorDoneRel }) : t('gp.readinessStatusDone'))
+                  : actorDepEntry
+                    ? t('gp.readinessFollowsHead', { name: actorDepEntry.headNames })
+                    : t('gp.readinessNotConfirmedYet');
+                return (
+                  <div className="shell-readiness-you-card" data-testid={`readiness-row-${actorMember.id}`}>
+                    <div className="shell-readiness-row-left">
+                      <span className="member-dot" style={{ background: actorMember.color || '#666' }} />
+                      <div className="shell-readiness-row-info">
+                        <span className="shell-readiness-row-name">
+                          {actorMember.name} {t('gp.youTag')}
+                        </span>
+                        <span className="shell-readiness-row-sub">{actorSub}</span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className={`shell-readiness-row-btn ${isActorDirectlyDone || actorDepEntry?.headDone ? 'is-done' : ''}`}
+                      data-testid="modal-actor-done-toggle"
+                      disabled={actorToggleBusy}
+                      aria-pressed={isActorDirectlyDone}
+                      onClick={() => handleToggleMemberDone(actorMember.id, !isActorDirectlyDone)}
+                    >
+                      {isActorDirectlyDone ? (
+                        <><CheckCircleIcon size={13} /><span>{t('gp.readinessImDone')}</span></>
+                      ) : actorDepEntry?.headDone ? (
+                        <><CheckCircleIcon size={13} /><span>{t('gp.readinessCoveredBy', { name: actorDepEntry.confirmedHeadNames || actorDepEntry.headNames })}</span></>
+                      ) : (
+                        <><CheckCircleIcon size={13} /><span>{t('gp.readinessDoneAdding')}</span></>
+                      )}
+                    </button>
+                  </div>
+                );
+              })()}
+
+              {readiness.hasNewExpenseAlert && (
+                <div className="shell-readiness-alert" role="status">
+                  <div className="shell-readiness-alert-left">
+                    <RefreshIcon size={14} />
+                    <span>{t('gp.readinessUpdatedAlert')}</span>
+                  </div>
+                  {readiness.allConfirmed && markUpToDateTargetId && (
+                    <button
+                      type="button"
+                      className="shell-readiness-mini-btn"
+                      data-testid="readiness-mark-up-to-date"
+                      disabled={actorToggleBusy}
+                      onClick={() => handleToggleMemberDone(markUpToDateTargetId, true)}
+                    >
+                      {t('gp.readinessMarkUpToDate')}
+                    </button>
+                  )}
+                </div>
+              )}
+
+              <div className="shell-readiness-list">
+                {otherTracked.map(m => {
+                  const isDone = Boolean(m.expenses_done_at);
+                  const doneRel = isDone ? formatRelativeTime(parseDbTimestampMs(m.expenses_done_at), t) : '';
+                  const didPay = readiness.payerMemberIds.has(m.id);
+                  const metaParts = [];
+                  if (didPay) metaParts.push(t('gp.readinessPaidTag'));
+                  if (doneRel) metaParts.push(t('gp.readinessConfirmedAt', { time: doneRel }));
+                  return (
+                    <div key={m.id} className="shell-readiness-row" data-testid={`readiness-row-${m.id}`}>
+                      <div className="shell-readiness-row-left">
+                        <span className="member-dot" style={{ background: m.color || '#666' }} />
+                        <div className="shell-readiness-row-info">
+                          <span className="shell-readiness-row-name">{m.name}</span>
+                          {metaParts.length > 0 && (
+                            <span className="shell-readiness-row-sub">{metaParts.join(' · ')}</span>
+                          )}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className={`shell-readiness-row-btn ${isDone ? 'is-done' : ''}`}
+                        data-testid={`readiness-toggle-${m.id}`}
+                        aria-pressed={isDone}
+                        aria-label={`${m.name}: ${isDone ? t('gp.readinessStatusDone') : t('gp.readinessStatusPending')}`}
+                        disabled={Boolean(togglingDoneId)}
+                        onClick={() => handleToggleMemberDone(m.id, !isDone)}
+                      >
+                        {isDone ? (
+                          <><CheckCircleIcon size={13} /><span>{t('gp.readinessStatusDone')}</span></>
+                        ) : (
+                          <span>{t('gp.readinessStatusPending')}</span>
+                        )}
+                      </button>
+                    </div>
+                  );
+                })}
+
+                {otherDependents.map(({ member: m, headNames, confirmedHeadNames, headDone, directlyDone }) => (
+                  <div key={m.id} className="shell-readiness-row is-dependent" data-testid={`readiness-row-${m.id}`}>
+                    <div className="shell-readiness-row-left">
+                      <span className="member-dot" style={{ background: m.color || '#666' }} />
+                      <div className="shell-readiness-row-info">
+                        <span className="shell-readiness-row-name">{m.name}</span>
+                        <span className="shell-readiness-row-sub">
+                          {t('gp.readinessFollowsHead', { name: headNames })}
+                        </span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className={`shell-readiness-row-btn ${directlyDone || headDone ? 'is-done' : ''}`}
+                      data-testid={`readiness-toggle-${m.id}`}
+                      aria-pressed={directlyDone}
+                      aria-label={`${m.name}: ${directlyDone ? t('gp.readinessStatusDone') : headDone ? t('gp.readinessCoveredBy', { name: confirmedHeadNames || headNames }) : t('gp.readinessStatusPending')}`}
+                      disabled={Boolean(togglingDoneId)}
+                      onClick={() => handleToggleMemberDone(m.id, !directlyDone)}
+                    >
+                      {directlyDone ? (
+                        <><CheckCircleIcon size={13} /><span>{t('gp.readinessStatusDone')}</span></>
+                      ) : headDone ? (
+                        <><CheckCircleIcon size={13} /><span>{t('gp.readinessCoveredBy', { name: confirmedHeadNames || headNames })}</span></>
+                      ) : (
+                        <span>{t('gp.readinessStatusPending')}</span>
+                      )}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+      {doneExpensePrompt && (
+        <div className="modal-backdrop" style={{ zIndex: 1100 }} onClick={() => setDoneExpensePrompt(null)}>
+          <div
+            className="modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label={t('gp.alreadyDoneTitle')}
+            data-testid="already-done-expense-dialog"
+            onClick={e => e.stopPropagation()}
+            style={{ maxWidth: 400 }}
+          >
+            <div className="modal-header">
+              <h2 className="modal-title">{t('gp.alreadyDoneTitle')}</h2>
+              <button type="button" className="modal-close" onClick={() => setDoneExpensePrompt(null)} aria-label={t('common.close')}><CloseIcon size={16} /></button>
+            </div>
+            <p style={{ fontSize: '0.9rem', color: 'var(--text-dim)', lineHeight: 1.5, marginBottom: 18 }}>
+              {t('gp.alreadyDoneMsg')}
+            </p>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={qaSaving}
+                onClick={async () => {
+                  const fn = doneExpensePrompt.onKeep;
+                  setDoneExpensePrompt(null);
+                  await fn();
+                }}
+              >
+                {t('gp.alreadyDoneKeep')}
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={qaSaving}
+                onClick={async () => {
+                  const fn = doneExpensePrompt.onUncheck;
+                  setDoneExpensePrompt(null);
+                  await fn();
+                }}
+              >
+                {t('gp.alreadyDoneUncheck')}
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                style={{ width: '100%' }}
+                onClick={() => setDoneExpensePrompt(null)}
+              >
+                {t('common.cancel')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {confirmDialog && (
         <ConfirmDialog
           title={confirmDialog.title}
           message={confirmDialog.message}
           confirmLabel={confirmDialog.confirmLabel}
+          destructive={confirmDialog.destructive !== false}
+          showTrash={Boolean(confirmDialog.showTrash)}
           onConfirm={async () => {
             const action = confirmDialog.action;
             setConfirmDialog(null);
@@ -3002,18 +3548,33 @@ function GroupPage({
       )}
       {showAddExpense && (
         <AddExpense
-          key={editingExpenseId || (duplicateExpenseId ? `dup-${duplicateExpenseId}` : 'new')}
+          key={editingExpenseId || (duplicateExpenseId ? `dup-${duplicateExpenseId}` : (addExpenseDraft ? 'qa-draft' : 'new'))}
           members={members}
           subgroups={subgroups}
           baseCurrency={baseCurrency}
           currencyMode={currencyMode}
           expense={editingExpense || (duplicateExpenseId ? expenses?.find(e => e.id === duplicateExpenseId) : null)}
           isDuplicate={Boolean(duplicateExpenseId && !editingExpenseId)}
+          initialDraft={!editingExpense && !duplicateExpenseId ? addExpenseDraft : null}
           adapter={adapter}
           features={features}
           actor={actor}
-          onClose={() => { setShowAddExpense(false); setEditingExpenseId(null); setDuplicateExpenseId(null); }}
-          onSaved={() => { setShowAddExpense(false); setEditingExpenseId(null); setDuplicateExpenseId(null); if (refreshLedger) refreshLedger(); }}
+          onClose={() => { setShowAddExpense(false); setEditingExpenseId(null); setDuplicateExpenseId(null); setAddExpenseDraft(null); }}
+          onSaved={() => {
+            const fromQuickAdd = Boolean(addExpenseDraft);
+            setShowAddExpense(false);
+            setEditingExpenseId(null);
+            setDuplicateExpenseId(null);
+            setAddExpenseDraft(null);
+            if (fromQuickAdd) {
+              setQaDesc('');
+              setQaAmt('');
+              setQaError('');
+              setQaShowPicker(false);
+              setQaExpanded(false);
+            }
+            if (refreshLedger) refreshLedger();
+          }}
           AttachmentManager={AttachmentManager}
           attachmentProps={{ ...attachmentProps, ...(editingExpense ? { expenseId: editingExpenseId } : {}) }}
         />
@@ -3052,7 +3613,7 @@ function GroupPage({
           <div className="modal" onClick={e => e.stopPropagation()} style={{ maxWidth: 460 }}>
             <div className="modal-header">
               <h2 className="modal-title">{editingSubgroup ? 'Edit Subgroup' : 'New Subgroup'}</h2>
-              <button className="modal-close" onClick={() => setShowSubgroupModal(false)}>✕</button>
+              <button className="modal-close" onClick={() => setShowSubgroupModal(false)} aria-label={t('common.close')}><CloseIcon size={16} /></button>
             </div>
             {sgError && <div className="error" style={{ marginBottom: 12 }}>{sgError}</div>}
             <form onSubmit={async (ev) => {
@@ -3218,7 +3779,7 @@ function GroupPage({
           <div className="modal" onClick={e => e.stopPropagation()} style={{ maxWidth: 440 }}>
             <div className="modal-header">
               <div className="modal-title">{t('gp.accessModalTitle')}</div>
-              <button type="button" className="btn btn-ghost btn-xs" onClick={() => setShowAccessModal(false)}>✕</button>
+              <button type="button" className="btn btn-ghost btn-xs" onClick={() => setShowAccessModal(false)} aria-label={t('common.close')}><CloseIcon size={14} /></button>
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
@@ -3317,7 +3878,8 @@ function GroupPage({
                         t('admin.baseCurrencyConfirmTitle'),
                         t('admin.baseCurrencyConfirmMsg', { from: baseCurrency, to: nextCur }),
                         applyChange,
-                        t('common.confirm')
+                        t('common.confirm'),
+                        { destructive: false }
                       );
                     } else {
                       await applyChange();

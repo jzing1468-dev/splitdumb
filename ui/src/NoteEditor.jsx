@@ -5,6 +5,7 @@
  */
 import { useRef, useEffect } from 'react';
 import { useI18n } from './i18n';
+import { CheckSquareIcon } from './Icons';
 
 const MAX_BODY = 4000;
 
@@ -200,23 +201,23 @@ function NoteEditor({
         />
 
         <div className="ns-format-bar" role="toolbar" aria-label={t('trip.bodyLabel')}>
-          <button type="button" className="ns-format-btn" disabled={saving} title={t('trip.fmtChecklist')}
+          <button type="button" className="ns-format-btn" disabled={saving} title={t('trip.fmtChecklist')} aria-label={t('trip.fmtChecklist')}
             onMouseDown={e => e.preventDefault()} onClick={() => toggleLinePrefix('checklist')}>
-            ☑ <span>{t('trip.fmtChecklist')}</span>
+            <CheckSquareIcon size={13} /> <span>{t('trip.fmtChecklist')}</span>
           </button>
-          <button type="button" className="ns-format-btn" disabled={saving} title={t('trip.fmtHeading')}
+          <button type="button" className="ns-format-btn" disabled={saving} title={t('trip.fmtHeading')} aria-label={t('trip.fmtHeading')}
             onMouseDown={e => e.preventDefault()} onClick={() => toggleLinePrefix('heading')}>
             <strong>H</strong> <span>{t('trip.fmtHeading')}</span>
           </button>
-          <button type="button" className="ns-format-btn" disabled={saving} title={t('trip.fmtBold')}
+          <button type="button" className="ns-format-btn" disabled={saving} title={t('trip.fmtBold')} aria-label={t('trip.fmtBold')}
             onMouseDown={e => e.preventDefault()} onClick={() => wrapSelection('**')}>
             <strong>B</strong> <span>{t('trip.fmtBold')}</span>
           </button>
-          <button type="button" className="ns-format-btn" disabled={saving} title={t('trip.fmtBullet')}
+          <button type="button" className="ns-format-btn" disabled={saving} title={t('trip.fmtBullet')} aria-label={t('trip.fmtBullet')}
             onMouseDown={e => e.preventDefault()} onClick={() => toggleLinePrefix('bullet')}>
             • <span>{t('trip.fmtBullet')}</span>
           </button>
-          <button type="button" className="ns-format-btn" disabled={saving} title={t('trip.fmtCode')}
+          <button type="button" className="ns-format-btn" disabled={saving} title={t('trip.fmtCode')} aria-label={t('trip.fmtCode')}
             onMouseDown={e => e.preventDefault()} onClick={() => wrapSelection('`')}>
             <code>{'<>'}</code> <span>{t('trip.fmtCode')}</span>
           </button>
