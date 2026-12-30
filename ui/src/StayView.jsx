@@ -319,7 +319,7 @@ function StayView({ info, adapter, onInfoPatch, onRefreshInfo, askConfirm }) {
         <div className="ns-sticky-actions">
           <span className="ns-flex" />
           <button type="button" className="btn btn-ghost btn-xs" onClick={startEdit}><PencilIcon size={12} /><span>{t('common.edit')}</span></button>
-          <button type="button" className="btn btn-danger-outline btn-xs" onClick={askDelete}><TrashIcon size={12} /><span>{t('trip.stayClearBtn')}</span></button>
+          <button type="button" className="btn btn-xs btn-danger-pill" onClick={askDelete}><TrashIcon size={12} /><span>{t('trip.stayClearBtn')}</span></button>
         </div>
       </div>
     </div>

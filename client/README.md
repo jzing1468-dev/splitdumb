@@ -1,16 +1,15 @@
-# React + Vite
+# SplitDumb Client
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+React + Vite SPA for the server-backed SplitDumb app. Shared views and styles live in `../ui` (`@splitdumb/ui`) and pure calculations/validators live in `../core` (`@splitdumb/core`).
 
-Currently, two official plugins are available:
+## Commands
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+```bash
+npm install
+npm run dev        # Vite dev server
+npm run build:dev  # Dev build (VITE_AUTH_SERVICE=/splitdumb/dev-auth)
+npm run build      # Production build (outputs to client/dist/)
+npm run lint       # ESLint
+```
 
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+See `.env.example` for `VITE_AUTH_SERVICE`.

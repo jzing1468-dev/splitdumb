@@ -266,7 +266,7 @@ function ListsView({ info, members = [], adapter, onInfoPatch, onRefreshInfo, as
                   {l.kind && <span className={`ns-kind ns-kind-${l.kind}`}>{KIND_KEYS[l.kind] ? t(KIND_KEYS[l.kind]) : l.kind}</span>}
                   <span className="ns-flex" />
                   <button type="button" className="btn btn-ghost btn-xs" onClick={() => startEditList(l)}><PencilIcon size={12} /><span>{t('common.edit')}</span></button>
-                  <button type="button" className="btn btn-danger-outline btn-xs" onClick={() => askDeleteList(l)}><TrashIcon size={12} /><span>{t('common.delete')}</span></button>
+                  <button type="button" className="btn btn-xs btn-danger-pill" onClick={() => askDeleteList(l)}><TrashIcon size={12} /><span>{t('common.delete')}</span></button>
                 </>
               )}
             </div>
@@ -306,7 +306,7 @@ function ListsView({ info, members = [], adapter, onInfoPatch, onRefreshInfo, as
                           <option key={m.id} value={m.id}>{m.name}</option>
                         ))}
                       </select>
-                      <button type="button" className="btn btn-danger-outline btn-xs"
+                      <button type="button" className="btn btn-xs btn-danger-pill"
                         onClick={() => askDeleteItem(it, l.id)}><TrashIcon size={12} /><span>{t('common.delete')}</span></button>
                     </div>
                   );

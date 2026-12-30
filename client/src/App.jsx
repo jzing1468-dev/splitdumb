@@ -7,7 +7,7 @@ import Login from './pages/Login';
 import Logout from './pages/Logout';
 import Admin from './pages/Admin';
 import { api, AUTH_SERVICE } from './api';
-import { I18nProvider, useI18n, BrandMarkIcon } from '@splitdumb/ui';
+import { I18nProvider, useI18n, BrandMarkIcon, SunIcon, MoonIcon } from '@splitdumb/ui';
 import '@splitdumb/ui/styles.css';
 
 function Layout() {
@@ -122,7 +122,8 @@ function Layout() {
               onClick={() => setTheme(t => (t === 'dark' ? 'light' : 'dark'))}
               title="Switch light/dark theme"
             >
-              {theme === 'dark' ? t('nav.light') : t('nav.dark')}
+              {theme === 'dark' ? <SunIcon size={13} /> : <MoonIcon size={13} />}
+              <span>{theme === 'dark' ? t('nav.light') : t('nav.dark')}</span>
             </button>
             {authChecked && (loggedIn ? (
               <Link to="/splitdumb/logout" className="shell-pill-btn">{t('nav.logout')}</Link>

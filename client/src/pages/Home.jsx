@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { api, removeRecentGroup, AUTH_SERVICE } from '../api';
-import { useI18n, BrandMarkIcon, LockIcon } from '@splitdumb/ui';
+import { api, removeRecentGroup } from '../api';
+import { useI18n, BrandMarkIcon } from '@splitdumb/ui';
 import { CURRENCIES, DEFAULT_CURRENCY } from '@splitdumb/core/currencies';
 
 function Home() {
@@ -15,7 +15,6 @@ function Home() {
   const [error, setError] = useState('');
   const [recent, setRecent] = useState([]);
   const [isAdmin, setIsAdmin] = useState(false);
-  const [authChecked, setAuthChecked] = useState(false);
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -48,7 +47,7 @@ function Home() {
       setIsAdmin(user?.role === 'admin' || user?.role === 'group_admin');
     }).catch(() => {
       setIsAdmin(false);
-    }).finally(() => setAuthChecked(true));
+    });
   }, []);
 
   const createGroup = async (e) => {
@@ -64,7 +63,7 @@ function Home() {
   };
 
   return (
-    <div style={{ padding: 0 }}>
+    <div className="shell-page">
       <div className="hero">
         <span className="icon-badge is-brand hero-brand-badge"><BrandMarkIcon size={28} /></span>
         <h1 className="hero-title">SplitDumb</h1>
@@ -76,7 +75,8 @@ function Home() {
           <div className="card-title">{t('home.createTitle')}</div>
           <form onSubmit={createGroup}>
             <div className="form-group">
-              <input className="form-input" placeholder={t('home.groupNamePlaceholder')}
+              <label className="form-label" htmlFor="home-group-name">{t('home.groupNameLabel')}</label>
+              <input id="home-group-name" className="form-input" placeholder={t('home.groupNamePlaceholder')}
                 value={groupName} onChange={e => setGroupName(e.target.value)} maxLength={50} autoFocus />
             </div>
             <div className="form-group">
@@ -155,17 +155,6 @@ function Home() {
             ))}
           </div>
         </>
-      )}
-
-      {!isAdmin && authChecked && (
-        <div style={{ textAlign: 'center', padding: '28px 24px' }}>
-          <a href={`${AUTH_SERVICE}/login?from=${encodeURIComponent(window.location.origin + '/splitdumb/')}`}
-            className="inline-icon"
-            style={{ color: 'var(--text-dim)', fontSize: '0.78rem', textDecoration: 'none' }}>
-            <LockIcon size={13} />
-            <span>{t('home.adminLogin')}</span>
-          </a>
-        </div>
       )}
     </div>
   );

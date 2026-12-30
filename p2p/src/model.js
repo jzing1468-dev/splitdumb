@@ -4,13 +4,6 @@ import * as Y from 'yjs';
 import { calculateSimplifiedDebts } from '@splitdumb/core/debts';
 import { nextColorForGroup } from '@splitdumb/core/colors';
 
-const GROUP_COLORS = [
-  '#3b82f6', '#ef4444', '#22c55e', '#f97316',
-  '#8b5cf6', '#eab308', '#06b6d4', '#ec4899',
-  '#14b8a6', '#d946ef', '#84cc16', '#f43f5e',
-  '#6366f1', '#a855f7', '#0ea5e9', '#78716c'
-];
-
 export function createDoc() {
   return new Y.Doc();
 }

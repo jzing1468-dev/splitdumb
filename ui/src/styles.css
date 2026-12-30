@@ -5,37 +5,48 @@
 }
 
 :root {
-  /* ── Warm light palette: Apple precision × Notion warmth ── */
-  --bg: #f5f5f7;
-  --bg-warm: #fdfdf8;
+  /* ── Unified light palette: Slate / Indigo App Shell ── */
+  --bg: #f1f5f9;
+  --bg-warm: #f8fafc;
   --surface: #ffffff;
-  --surface2: #fafafa;
-  --surface3: #f4f4f4;
-  --border: rgba(0, 0, 0, 0.06);
-  --border-light: rgba(0, 0, 0, 0.04);
-  --border-strong: rgba(0, 0, 0, 0.10);
+  --surface2: #f8fafc;
+  --surface3: #e2e8f0;
+  --border: #e2e8f0;
+  --border-light: rgba(15, 23, 42, 0.05);
+  --border-strong: #cbd5e1;
 
-  /* ── Text hierarchy: warm near-blacks ── */
-  --text: rgba(0, 0, 0, 0.90);
-  --text-dim: #615d59;
-  --text-muted: #a39e98;
+  /* ── Text hierarchy ── */
+  --text: #0f172a;
+  --text-dim: #475569;
+  --text-muted: #94a3b8;
 
-  /* ── Accent: Notion Blue ── */
-  --primary: #0075de;
-  --primary-hover: #005bab;
-  --primary-dim: rgba(0, 117, 222, 0.08);
-  --primary-glow: rgba(0, 117, 222, 0.06);
+  /* ── Brand / Accent ── */
+  --primary: #0f172a;
+  --primary-hover: #1e293b;
+  --primary-dim: rgba(79, 70, 229, 0.10);
+  --primary-glow: rgba(79, 70, 229, 0.08);
+  --primary-fg: #ffffff;
+  --accent: #4f46e5;
+  --accent-soft: #eef2ff;
+  --accent-text: #4338ca;
 
-  /* ── Semantic colors (muted for light bg) ── */
-  --green: #1aae39;
-  --green-dim: rgba(26, 174, 57, 0.08);
-  --green-bg: rgba(26, 174, 57, 0.06);
-  --red: #e23b4a;
-  --red-dim: rgba(226, 59, 74, 0.08);
-  --amber: #ec7e00;
-  --amber-dim: rgba(236, 126, 0, 0.08);
-  --cyan: #007bc2;
-  --pink: #e61e49;
+  /* ── Semantic colors ── */
+  --green: #059669;
+  --green-dim: rgba(5, 150, 105, 0.12);
+  --green-bg: rgba(5, 150, 105, 0.08);
+  --red: #e11d48;
+  --red-dim: #fff1f2;
+  --amber: #d97706;
+  --amber-dim: rgba(217, 119, 6, 0.12);
+  --amber-text: #b45309;
+  --cyan: #0284c7;
+  --pink: #e11d48;
+  --mfa-amber-pill: #d97706;
+  --mfa-disputed-pill: #c2410c;
+  --mfa-red-pill: #e11d48;
+  --mfa-green-pill: #059669;
+  --mfa-pill-fg: #ffffff;
+  --dock-bg: rgba(255, 255, 255, 0.94);
 
   /* ── Geometry ── */
   --radius: 12px;
@@ -43,11 +54,11 @@
   --radius-xs: 6px;
   --radius-full: 9999px;
 
-  /* ── Shadows: Notion whisper-stack ── */
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.04), 0 0.5px 1px rgba(0, 0, 0, 0.03);
-  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.05), 0 2px 4px rgba(0, 0, 0, 0.04), 0 0 0 1px rgba(0, 0, 0, 0.03);
-  --shadow-lg: 0 8px 28px rgba(0, 0, 0, 0.07), 0 4px 10px rgba(0, 0, 0, 0.05), 0 0 0 1px rgba(0, 0, 0, 0.04);
-  --shadow-glow: 0 0 0 4px rgba(0, 117, 222, 0.12);
+  /* ── Shadows ── */
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04), 0 0.5px 1px rgba(15, 23, 42, 0.03);
+  --shadow-md: 0 4px 12px rgba(15, 23, 42, 0.05), 0 2px 4px rgba(15, 23, 42, 0.04), 0 0 0 1px rgba(15, 23, 42, 0.03);
+  --shadow-lg: 0 8px 28px rgba(15, 23, 42, 0.07), 0 4px 10px rgba(15, 23, 42, 0.05), 0 0 0 1px rgba(15, 23, 42, 0.04);
+  --shadow-glow: 0 0 0 3px rgba(79, 70, 229, 0.16);
 
   /* ── Motion ── */
   --transition: 0.2s cubic-bezier(0.4, 0, 0.2, 1);
@@ -105,6 +116,7 @@ h1, h2, h3 {
   font-size: 0.95rem;
   font-weight: 500;
   cursor: pointer;
+  text-decoration: none;
   transition: all var(--transition);
   width: 100%;
   position: relative;
@@ -223,8 +235,8 @@ h1, h2, h3 {
 }
 .sub-tabs button.active {
   background: var(--primary);
-  color: #ffffff;
-  box-shadow: 0 1px 3px rgba(0, 117, 222, 0.25), 0 1px 2px rgba(0, 0, 0, 0.08);
+  color: var(--primary-fg);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.20), 0 1px 2px rgba(15, 23, 42, 0.08);
 }
 [data-theme="dark"] .sub-tabs button.active {
   color: var(--primary-fg);
@@ -512,6 +524,7 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
   font-size: 0.85rem;
   font-weight: 500;
   cursor: pointer;
+  text-decoration: none;
   transition: all var(--transition);
   border: 1px solid var(--border);
   user-select: none;
@@ -595,6 +608,7 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
   background: var(--primary-dim);
   border: 1px solid color-mix(in srgb, var(--primary) 26%, transparent);
   cursor: pointer;
+  text-decoration: none;
   transition: all var(--transition);
   user-select: none;
 }
@@ -962,6 +976,7 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
   font-size: 0.78rem;
   font-weight: 600;
   cursor: pointer;
+  text-decoration: none;
   transition: all var(--transition);
   letter-spacing: -0.01em;
   white-space: nowrap;
@@ -1006,6 +1021,7 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
   font-size: 0.8rem;
   font-weight: 600;
   cursor: pointer;
+  text-decoration: none;
   transition: all var(--transition);
   white-space: nowrap;
 }
@@ -1034,6 +1050,7 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
   background: var(--surface2);
   color: var(--text);
   cursor: pointer;
+  text-decoration: none;
   transition: all var(--transition);
 }
 .nights-calc-card:hover {
@@ -1201,6 +1218,7 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
   font-size: 0.88rem;
   font-weight: 600;
   cursor: pointer;
+  text-decoration: none;
   transition: all var(--transition);
   text-decoration: none;
   color: var(--text);
@@ -1686,7 +1704,7 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
   position: absolute;
   inset: -30% -10% auto auto;
   width: 180px; height: 180px;
-  background: radial-gradient(circle, rgba(0, 117, 222, 0.05) 0%, transparent 70%);
+  background: radial-gradient(circle, color-mix(in srgb, var(--accent) 8%, transparent) 0%, transparent 70%);
   pointer-events: none;
 }
 .hero-label {
@@ -1913,7 +1931,7 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
 }
 .btn-primary:hover {
   transform: translateY(-1px);
-  box-shadow: 0 4px 14px rgba(0, 117, 222, 0.25), 0 1px 3px rgba(0, 0, 0, 0.08);
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.18), 0 1px 3px rgba(15, 23, 42, 0.08);
 }
 .btn-primary:active {
   transform: scale(0.97) translateY(0);
@@ -2239,7 +2257,7 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
   right: 0;
   height: 100%;
   width: min(560px, 100vw);
-  background: var(--bg-warm, #fdfdf8);
+  background: var(--bg-warm);
   box-shadow: var(--shadow-lg);
   z-index: 101;
   display: flex;
@@ -2344,8 +2362,8 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
   margin-bottom: 12px;
 }
 .ns-note.pinned {
-  background: #fffdf5;
-  border-color: rgba(236, 126, 0, 0.2);
+  background: var(--surface2);
+  border-color: color-mix(in srgb, var(--amber) 25%, transparent);
 }
 .ns-note-head {
   display: flex;
@@ -2453,12 +2471,12 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
   cursor: pointer;
 }
 .ns-row:hover {
-  border-color: rgba(236, 126, 0, 0.35);
-  background: #fffdf5;
+  border-color: color-mix(in srgb, var(--amber) 35%, transparent);
+  background: var(--surface2);
 }
 .ns-row.pinned {
-  background: #fffdf5;
-  border-color: rgba(236, 126, 0, 0.2);
+  background: var(--surface2);
+  border-color: color-mix(in srgb, var(--amber) 25%, transparent);
 }
 .ns-row-title {
   font-size: 0.88rem;
@@ -2524,7 +2542,7 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
   gap: 6px;
   margin-top: 18px;
   padding: 12px 0 2px;
-  background: var(--bg-warm, #fdfdf8);
+  background: var(--bg-warm);
   border-top: 1px solid var(--border);
 }
 .ns-flex { flex: 1; }
@@ -2563,7 +2581,7 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
   gap: 8px;
   margin-top: 12px;
   padding: 10px 0 2px;
-  background: var(--bg-warm, #fdfdf8);
+  background: var(--bg-warm);
   border-top: 1px solid var(--border);
 }
 .ns-sticky-status {
@@ -2859,8 +2877,8 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
   font-size: 0.88rem;
   line-height: 1.6;
   color: var(--text-dim);
-  background: #fffdf5;
-  border: 1px solid rgba(236, 126, 0, 0.15);
+  background: var(--surface2);
+  border: 1px solid color-mix(in srgb, var(--amber) 18%, transparent);
   border-radius: var(--radius-sm);
   padding: 10px 12px;
   margin-top: 4px;
@@ -3088,37 +3106,6 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
 /* ══════════════════════════════════════════════════════════════════
    Focused App Shell + Light/Dark Theme System
    ══════════════════════════════════════════════════════════════════ */
-
-:root {
-  --bg: #f1f5f9;
-  --surface: #ffffff;
-  --surface2: #f8fafc;
-  --surface3: #e2e8f0;
-  --border: #e2e8f0;
-  --border-light: rgba(15, 23, 42, 0.05);
-  --border-strong: #cbd5e1;
-  --text: #0f172a;
-  --text-dim: #475569;
-  --text-muted: #94a3b8;
-  --primary: #0f172a;
-  --primary-hover: #1e293b;
-  --primary-dim: rgba(79, 70, 229, 0.10);
-  --primary-fg: #ffffff;
-  --accent: #4f46e5;
-  --accent-soft: #eef2ff;
-  --accent-text: #4338ca;
-  --green: #059669;
-  --green-dim: rgba(5, 150, 105, 0.12);
-  --red: #e11d48;
-  --red-dim: #fff1f2;
-  --amber-text: #b45309;
-  --mfa-amber-pill: #d97706;
-  --mfa-disputed-pill: #c2410c;
-  --mfa-red-pill: #e11d48;
-  --mfa-green-pill: #059669;
-  --mfa-pill-fg: #ffffff;
-  --dock-bg: rgba(255, 255, 255, 0.94);
-}
 
 [data-theme="dark"] {
   --bg: #09090b;
@@ -3607,10 +3594,10 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
   height: 44px;
   flex-shrink: 0;
   border: 3px solid var(--surface);
-  background: linear-gradient(135deg, #2563eb, #1d4ed8);
+  background: linear-gradient(135deg, var(--accent), var(--accent-text));
   color: #ffffff;
   font-size: 1.45rem;
-  box-shadow: 0 8px 18px rgba(37, 99, 235, 0.35);
+  box-shadow: 0 8px 18px color-mix(in srgb, var(--accent) 32%, transparent);
 }
 .shell-dock-plus-inline:hover {
   transform: translateY(-2px);
@@ -4888,6 +4875,7 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
   padding: 7px 10px;
   border-radius: 8px;
   cursor: pointer;
+  text-decoration: none;
   transition: all var(--transition);
 }
 .import-tab.active {
@@ -5293,7 +5281,7 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
   padding: 10px 12px;
   border-radius: 12px;
   background: var(--primary-dim);
-  border: 1px solid rgba(0, 117, 222, 0.22);
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
   margin-bottom: 10px;
 }
 [data-theme="dark"] .shell-readiness-you-card {

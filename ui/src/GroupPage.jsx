@@ -7,6 +7,7 @@ import IdentityPicker from './IdentityPicker';
 import ProfileEdit from './ProfileEdit';
 import ImportMembersModal from './ImportMembersModal';
 import ConfirmDialog from './ConfirmDialog';
+import AlreadyDoneDialog from './AlreadyDoneDialog';
 import GroupInfoSheet, { isStayFilled } from './GroupInfoSheet';
 import { stripNoteMarkdown } from './noteSearch';
 import MoneyFlowAudit from './MoneyFlowAudit';
@@ -29,7 +30,6 @@ import {
   PaperclipIcon,
   PinIcon,
   HistoryIcon,
-  CompassIcon,
   CheckIcon,
   AlertTriangleIcon,
   ClockIcon,
@@ -321,15 +321,12 @@ function GroupPage({
   const [memberEditDraft, setMemberEditDraft] = useState({ name: '', venmo_link: '', zelle_handle: '' });
   const [savingMemberEdit, setSavingMemberEdit] = useState(false);
   const [newMember, setNewMember] = useState('');
-  const [showAddMember, setShowAddMember] = useState(false);
   const [showImportMembers, setShowImportMembers] = useState(false);
   const [showAddExpense, setShowAddExpense] = useState(false);
   const [editingExpenseId, setEditingExpenseId] = useState(null);
   const [duplicateExpenseId, setDuplicateExpenseId] = useState(null);
   const [addExpenseDraft, setAddExpenseDraft] = useState(null);
   const [copiedSummary, setCopiedSummary] = useState(false);
-  const [mobilePeopleOpen, setMobilePeopleOpen] = useState(true);
-  const [mobileSubgroupsOpen, setMobileSubgroupsOpen] = useState(true);
   const [showSubgroupModal, setShowSubgroupModal] = useState(false);
   const [editingSubgroup, setEditingSubgroup] = useState(null);
   const [sgLabel, setSgLabel] = useState('');
@@ -341,13 +338,11 @@ function GroupPage({
   const [sgSaving, setSgSaving] = useState(false);
   const [sgError, setSgError] = useState('');
   const [showAddSettlement, setShowAddSettlement] = useState(false);
-  const [showInfo, setShowInfo] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [filterCategory, setFilterCategory] = useState(null);
   const [activeFilters, setActiveFilters] = useState({ mine: false, recent30: false });
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState('');
-  const [showActorPicker, setShowActorPicker] = useState(false);
   const [expandedExpenseId, setExpandedExpenseId] = useState(null);
   const [showProfileEdit, setShowProfileEdit] = useState(false);
   const [copiedPay, setCopiedPay] = useState(null);
@@ -405,18 +400,6 @@ function GroupPage({
       onHistoryOpen?.();
     }
   }, [features.auditLog, tab, activitySub, onHistoryOpen]);
-
-  useEffect(() => {
-    if (!doneExpensePrompt) return undefined;
-    const onKey = (e) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        setDoneExpensePrompt(null);
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [doneExpensePrompt]);
 
   useEffect(() => {
     if (!showMoreMenu) return;
@@ -753,7 +736,6 @@ function GroupPage({
     try {
       await adapter.addMember(newMember.trim());
       setNewMember('');
-      setShowAddMember(false);
       if (onRefresh) onRefresh();
     } catch (err) { setError(err.message); }
   };
@@ -941,128 +923,6 @@ function GroupPage({
   const getExpenseDateRange = (e) => e.date_range_start || e.dateRangeStart;
   const getExpenseDateRangeEnd = (e) => e.date_range_end || e.dateRangeEnd;
 
-  const Header = () => (
-    <div className="group-header">
-      <div className="group-header-row">
-        <div className="group-header-left">
-          {editingGroupName ? (
-            <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <input
-                className="form-input group-name-input"
-                value={groupNameDraft}
-                onChange={e => setGroupNameDraft(e.target.value)}
-                maxLength={50}
-                autoFocus
-                aria-label="Group name"
-                onKeyDown={e => {
-                  if (e.key === 'Enter') saveGroupName();
-                  if (e.key === 'Escape') setEditingGroupName(false);
-                }}
-              />
-              <button className="btn btn-primary btn-xs" onClick={saveGroupName} title="Save name" aria-label="Save name"><CheckIcon size={12} /></button>
-              <button className="btn btn-ghost btn-xs" onClick={() => setEditingGroupName(false)} title="Cancel" aria-label="Cancel"><CloseIcon size={12} /></button>
-            </span>
-          ) : (
-            <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <h1 className="group-name">{group?.name}</h1>
-              {adapter.updateGroup && (
-                <button className="btn btn-ghost btn-xs" onClick={startEditGroupName} disabled={savingGroupName}
-                  title="Rename group" aria-label="Rename group"
-                  style={{ padding: '2px 8px', fontSize: '0.72rem' }}><PencilIcon size={12} /><span>Rename</span></button>
-              )}
-            </span>
-          )}
-          <div className="group-header-sub">
-            <code>{group?.code}</code>
-            <button className="copy-btn" onClick={copyCode} aria-label="Copy group code">{copied ? <CheckIcon size={12} /> : <LinkIcon size={12} />}</button>
-          </div>
-        </div>
-        <div className="group-header-actions">
-          {features.admin && isAdmin && (
-            <button className="btn btn-sm btn-danger-outline" onClick={() => {
-              askConfirm('Delete group', `Delete the entire group "${group?.name}"? All expenses, splits and settlements will be removed. This cannot be undone.`, async () => {
-                try { await adapter.deleteGroup(); if (onLeave) onLeave(); }
-                catch (err) { setError(err.message); }
-              }, 'Delete group', { destructive: true, showTrash: true });
-            }} title="Delete group"><TrashIcon size={13} /><span>Delete</span></button>
-          )}
-          {onLeave && (
-            <button className="btn btn-sm btn-ghost" onClick={onLeave}>← Home</button>
-          )}
-        </div>
-      </div>
-      {Array.isArray(notes) && adapter.addNote && (() => {
-        const pinnedPreview = (notes || []).filter(n => n.pinned)
-          .map(n => {
-            const firstLine = (n.body || '').split('\n')[0];
-            return n.title && firstLine ? `${n.title}: ${firstLine}` : (n.title || firstLine);
-          })
-          .join(' · ');
-        // Populated counts only; zero counts are omitted (plan §7).
-        const counts = info?.counts;
-        const parts = [];
-        if (counts) {
-          if (counts.stay) parts.push('Stay');
-          if (counts.travel_plans) parts.push(`${counts.travel_plans} arrival${counts.travel_plans === 1 ? '' : 's'}`);
-          if (counts.lists) parts.push(`${counts.lists} list${counts.lists === 1 ? '' : 's'}`);
-          if (counts.notes) parts.push(`${counts.notes} note${counts.notes === 1 ? '' : 's'}`);
-        }
-        const summary = counts ? (parts.length > 0 ? parts.join(' · ') : 'Group info') : 'Group info';
-        return (
-          <button type="button" className="notes-strip" aria-label="Group info" onClick={() => setShowInfo(true)}>
-            <span className="notes-pill inline-icon" style={{ gap: 4 }}><CompassIcon size={12} /><span>Group info</span></span>
-            {pinnedPreview ? (
-              <>
-                <span className="notes-preview-pin" style={{ display: 'inline-flex', alignItems: 'center' }}><PinIcon size={12} /></span>
-                <span className="notes-preview-txt">{pinnedPreview}</span>
-              </>
-            ) : (
-              <span className="notes-preview-txt notes-preview-hint">{summary}</span>
-            )}
-            <span className="notes-preview-more">→</span>
-          </button>
-        );
-      })()}
-      {extraHeader}
-      <div className="actor-badge">
-        <span className="member-dot" style={{ background: actor.color || members?.find(m => m.id === actor.id)?.color || '#666' }} />
-        <span className="actor-name">{actor.name}</span>
-        {adapter.editMember && (
-          <button className="btn btn-ghost btn-xs" onClick={() => setShowProfileEdit(true)} style={{ marginLeft: 4, padding: '2px 8px', fontSize: '0.72rem' }}>Edit Profile</button>
-        )}
-        {onSwitchIdentity && (
-          <button className="btn btn-ghost btn-xs" onClick={onSwitchIdentity} style={{ marginLeft: 4, padding: '2px 8px', fontSize: '0.72rem' }}>Switch</button>
-        )}
-      </div>
-    </div>
-  );
-
-  // ── Hero balance card (004 redesign) ──
-  const HeroCard = () => {
-    const isOwed = actorBal > 0.005;
-    const owes = actorBal < -0.005;
-    return (
-      <div className="hero-card">
-        <div className="hero-label">{isOwed ? 'You are owed' : owes ? 'You owe' : 'All square'}</div>
-        <div className={`hero-amt ${isOwed ? 'hero-pos' : owes ? 'hero-neg' : 'hero-zero'}`}>
-          {fmtSigned(actorBal)}
-        </div>
-        <div className="hero-sub">of {fmtMoney(totalSpent)} total · {members?.length || 0} members</div>
-        <div className="hero-progress">
-          <div className="hero-progress-labels">
-            <span>{Math.round(progressPct * 100)}% settled</span>
-            <span>{fmtMoney(outstandingTotal)} outstanding</span>
-          </div>
-          <div className="hero-bar"><div className="hero-bar-fill" style={{ width: `${Math.round(progressPct * 100)}%` }} /></div>
-        </div>
-        <div className="hero-cta">
-          <button className="hero-btn-settle" onClick={() => setTab('debts')}>Settle up →</button>
-          <button className="hero-btn-add" onClick={() => { setEditingExpenseId(null); setDuplicateExpenseId(null); setAddExpenseDraft(null); setShowAddExpense(true); }}>+ Expense</button>
-        </div>
-      </div>
-    );
-  };
-
   const copySettlementSummary = async () => {
     const lines = [t('gp.summaryHeader', { name: group?.name || 'Trip', total: fmtMoney(totalSpent) })];
     if (adapter?.setMemberExpensesDone && readiness.phase !== 'empty' && !readiness.allSettled) {
@@ -1144,58 +1004,6 @@ function GroupPage({
     a.click();
     URL.revokeObjectURL(url);
   };
-
-  // ── People grid (004 redesign — replaces member chips + balance chips) ──
-  const PeopleGrid = () => (
-    <div className="side-section">
-      <button
-        type="button"
-        className="side-section-toggle"
-        onClick={() => setMobilePeopleOpen(v => !v)}
-      >
-        <span>Members ({members?.length || 0})</span>
-        <ChevronDownIcon size={11} className={mobilePeopleOpen ? '' : 'chev-rot-right'} />
-      </button>
-      <div className={`people-grid ${mobilePeopleOpen ? '' : 'mobile-collapsed'}`}>
-      {members?.map(m => {
-        const bal = balances?.[m.id]?.balance || 0;
-        const isActor = m.id === actor?.id;
-        const headLabel = coveredByHead[m.id];
-        return (
-          <span key={m.id} className={`pcard ${isActor ? 'pcard-mine' : ''}`}>
-            <span className="pcard-avatar" style={{ background: m.color || '#999' }}>{initialsOf(m.name)}</span>
-            <span className="pcard-main">
-              <span className="pcard-name">{m.name}{isActor ? ' (you)' : ''}</span>
-              <span className={`pcard-bal ${bal > 0.005 ? 'balance-positive' : bal < -0.005 ? 'balance-negative' : 'balance-zero'}`}>
-                {fmtSigned(bal)}
-              </span>
-              {headLabel && (
-                <span style={{ fontSize: '0.64rem', color: 'var(--text-muted)', lineHeight: 1.1 }}>
-                  Billed to {headLabel}
-                </span>
-              )}
-            </span>
-            {features.admin && isAdmin && adapter.removeMember && (
-              <button className="action-btn pcard-remove" onClick={() => removeMember(m.id, m.name)} title={`Remove ${m.name}`} aria-label={`Remove ${m.name}`}><CloseIcon size={12} /></button>
-            )}
-          </span>
-        );
-      })}
-      {(!rosterLocked || isAdmin) && (showAddMember ? (
-        <span className="pcard pcard-add-form">
-          <input className="form-input" style={{ padding: '4px 8px', fontSize: '0.8rem' }} placeholder="Name" value={newMember} onChange={e => setNewMember(e.target.value)} maxLength={30}
-            onKeyDown={e => e.key === 'Enter' && addMember()} autoFocus />
-          <button className="btn btn-primary btn-xs" onClick={addMember} aria-label="Add member"><CheckIcon size={12} /></button>
-          <button className="btn btn-ghost btn-xs" onClick={() => { setShowAddMember(false); setNewMember(''); }} aria-label="Cancel"><CloseIcon size={12} /></button>
-        </span>
-      ) : (
-        <button className="pcard pcard-add" onClick={() => setShowAddMember(true)}>+ Add member</button>
-      ))}
-      </div>
-    </div>
-  );
-
-
 
   const editingExpense = editingExpenseId ? expenses?.find(e => e.id === editingExpenseId) : null;
   const hasTripTab = Boolean(Array.isArray(notes) && adapter?.addNote);
@@ -3613,61 +3421,21 @@ function GroupPage({
           </div>
         );
       })()}
-      {doneExpensePrompt && (
-        <div className="modal-backdrop" style={{ zIndex: 1100 }} onClick={() => setDoneExpensePrompt(null)}>
-          <div
-            className="modal"
-            role="dialog"
-            aria-modal="true"
-            aria-label={t('gp.alreadyDoneTitle')}
-            data-testid="already-done-expense-dialog"
-            onClick={e => e.stopPropagation()}
-            style={{ maxWidth: 400 }}
-          >
-            <div className="modal-header">
-              <h2 className="modal-title">{t('gp.alreadyDoneTitle')}</h2>
-              <button type="button" className="modal-close" onClick={() => setDoneExpensePrompt(null)} aria-label={t('common.close')}><CloseIcon size={16} /></button>
-            </div>
-            <p style={{ fontSize: '0.9rem', color: 'var(--text-dim)', lineHeight: 1.5, marginBottom: 18 }}>
-              {t('gp.alreadyDoneMsg')}
-            </p>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={qaSaving}
-                onClick={async () => {
-                  const fn = doneExpensePrompt.onKeep;
-                  setDoneExpensePrompt(null);
-                  await fn();
-                }}
-              >
-                {t('gp.alreadyDoneKeep')}
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                disabled={qaSaving}
-                onClick={async () => {
-                  const fn = doneExpensePrompt.onUncheck;
-                  setDoneExpensePrompt(null);
-                  await fn();
-                }}
-              >
-                {t('gp.alreadyDoneUncheck')}
-              </button>
-              <button
-                type="button"
-                className="btn btn-ghost"
-                style={{ width: '100%' }}
-                onClick={() => setDoneExpensePrompt(null)}
-              >
-                {t('common.cancel')}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <AlreadyDoneDialog
+        open={Boolean(doneExpensePrompt)}
+        busy={qaSaving}
+        onKeep={async () => {
+          const fn = doneExpensePrompt?.onKeep;
+          setDoneExpensePrompt(null);
+          if (fn) await fn();
+        }}
+        onUncheck={async () => {
+          const fn = doneExpensePrompt?.onUncheck;
+          setDoneExpensePrompt(null);
+          if (fn) await fn();
+        }}
+        onClose={() => setDoneExpensePrompt(null)}
+      />
       {confirmDialog && (
         <ConfirmDialog
           title={confirmDialog.title}

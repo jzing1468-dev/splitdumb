@@ -128,7 +128,7 @@ function PlanForm({ form, setForm, members, saving, error, conflict, onSave, onL
       </div>
       {isExisting && (
         <div className="ns-form-danger">
-          <button type="button" className="btn btn-danger-outline btn-xs" onClick={onDelete}><TrashIcon size={12} /><span>{t('trip.arrivalsDeleteBtn')}</span></button>
+          <button type="button" className="btn btn-xs btn-danger-pill" onClick={onDelete}><TrashIcon size={12} /><span>{t('trip.arrivalsDeleteBtn')}</span></button>
         </div>
       )}
     </fieldset>

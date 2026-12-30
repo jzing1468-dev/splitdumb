@@ -4,6 +4,7 @@ import { applySubgroupHeads, parseAmountExpression } from '@splitdumb/core/split
 import { CURRENCIES, DEFAULT_CURRENCY, formatMoney, getCurrencySymbol } from '@splitdumb/core/currencies';
 import NumberInput from './NumberInput';
 import { useI18n } from './i18n';
+import AlreadyDoneDialog from './AlreadyDoneDialog';
 import {
   CalendarRangeIcon,
   MoonCountIcon,
@@ -156,17 +157,6 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
   const [fetchingRate, setFetchingRate] = useState(false);
   const [rateError, setRateError] = useState('');
   const [pendingSubmitPayload, setPendingSubmitPayload] = useState(null);
-  useEffect(() => {
-    if (!pendingSubmitPayload) return undefined;
-    const onKey = (e) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        setPendingSubmitPayload(null);
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [pendingSubmitPayload]);
 
   const actorMember = useMemo(
     () => (members || []).find(m => m.id === actor?.id) || null,
@@ -2068,62 +2058,21 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
           </div>
         </form>
       </div>
-      {pendingSubmitPayload && (
-        <div className="modal-backdrop" style={{ zIndex: 1100 }} onClick={(e) => { e.stopPropagation(); setPendingSubmitPayload(null); }}>
-          <div
-            className="modal"
-            role="dialog"
-            aria-modal="true"
-            aria-label={t('gp.alreadyDoneTitle')}
-            data-testid="already-done-expense-dialog"
-            onClick={e => e.stopPropagation()}
-            style={{ maxWidth: 400 }}
-          >
-            <div className="modal-header">
-              <h2 className="modal-title">{t('gp.alreadyDoneTitle')}</h2>
-              <button type="button" className="modal-close" onClick={() => setPendingSubmitPayload(null)} aria-label={t('common.close')}><CloseIcon size={16} /></button>
-            </div>
-            <p style={{ fontSize: '0.9rem', color: 'var(--text-dim)', lineHeight: 1.5, marginBottom: 18 }}>
-              {t('gp.alreadyDoneMsg')}
-            </p>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={loading}
-                onClick={async () => {
-                  const p = pendingSubmitPayload;
-                  setPendingSubmitPayload(null);
-                  await performSubmit(p, false);
-                }}
-              >
-                {t('gp.alreadyDoneKeep')}
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                disabled={loading}
-                onClick={async () => {
-                  const p = pendingSubmitPayload;
-                  setPendingSubmitPayload(null);
-                  await performSubmit(p, true);
-                }}
-              >
-                {t('gp.alreadyDoneUncheck')}
-              </button>
-              <button
-                type="button"
-                className="btn btn-ghost"
-                style={{ width: '100%' }}
-                disabled={loading}
-                onClick={() => setPendingSubmitPayload(null)}
-              >
-                {t('common.cancel')}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <AlreadyDoneDialog
+        open={Boolean(pendingSubmitPayload)}
+        busy={loading}
+        onKeep={async () => {
+          const p = pendingSubmitPayload;
+          setPendingSubmitPayload(null);
+          if (p) await performSubmit(p, false);
+        }}
+        onUncheck={async () => {
+          const p = pendingSubmitPayload;
+          setPendingSubmitPayload(null);
+          if (p) await performSubmit(p, true);
+        }}
+        onClose={() => setPendingSubmitPayload(null)}
+      />
     </div>
   );
 }

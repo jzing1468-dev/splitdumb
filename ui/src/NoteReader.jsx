@@ -216,7 +216,7 @@ function NoteReader({ note, members = [], onBack, onEdit, onTogglePin, onToggleT
           <span>{note.pinned ? t('trip.unpin') : t('trip.pin')}</span>
         </button>
         <span className="ns-flex" />
-        <button type="button" className="btn btn-danger-outline btn-xs ns-delete-pill" onClick={() => onDelete(note)}>
+        <button type="button" className="btn btn-xs btn-danger-pill ns-delete-pill" onClick={() => onDelete(note)}>
           <TrashIcon size={12} />
           <span>{t('common.delete')}</span>
         </button>

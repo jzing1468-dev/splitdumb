@@ -63,50 +63,52 @@ function Join() {
   }
 
   return (
-    <div style={{ maxWidth: 420, margin: '36px auto', padding: '0 16px' }}>
-      <div className="card" style={{ textAlign: 'center', padding: '28px 22px' }}>
+    <div className="auth-card-wrap">
+      <div className="card auth-card">
         {effectiveStatus === 'valid' && (
           <>
-            <div className="icon-badge is-brand"><BrandMarkIcon size={26} /></div>
-            <h2 style={{ margin: '0 0 8px', fontSize: '1.15rem' }}>{t('join.invitedTitle')}</h2>
-            <p style={{ color: 'var(--text-dim)', fontSize: '0.88rem', margin: '0 0 20px', lineHeight: 1.5 }}>
-              {t('join.invitedSub')}
-            </p>
+            <div className="auth-card-icon"><span className="icon-badge is-brand" style={{ margin: 0 }}><BrandMarkIcon size={26} /></span></div>
+            <h2 className="auth-card-title">{t('join.invitedTitle')}</h2>
+            <p className="auth-card-sub">{t('join.invitedSub')}</p>
             {errorMsg && <div className="error" style={{ marginBottom: 12 }}>{errorMsg}</div>}
-            <button type="button" className="btn btn-primary" onClick={handleOpen} disabled={opening}>
-              {opening ? t('join.opening') : t('join.openBtn')}
-            </button>
+            <div className="auth-card-actions">
+              <button type="button" className="btn btn-primary" onClick={handleOpen} disabled={opening}>
+                {opening ? t('join.opening') : t('join.openBtn')}
+              </button>
+            </div>
           </>
         )}
 
         {effectiveStatus === 'archived' && (
           <>
-            <div className="icon-badge is-round is-amber"><ArchiveIcon size={22} /></div>
-            <h2 style={{ margin: '0 0 8px', fontSize: '1.15rem' }}>{t('join.archivedTitle')}</h2>
-            <p style={{ color: 'var(--text-dim)', fontSize: '0.88rem', margin: '0 0 20px', lineHeight: 1.5 }}>
-              {t('join.archivedSub')}
-            </p>
-            <Link to="/splitdumb/" className="btn btn-secondary">{t('common.backHome')}</Link>
+            <div className="auth-card-icon"><span className="icon-badge is-round is-amber" style={{ margin: 0 }}><ArchiveIcon size={22} /></span></div>
+            <h2 className="auth-card-title">{t('join.archivedTitle')}</h2>
+            <p className="auth-card-sub">{t('join.archivedSub')}</p>
+            <div className="auth-card-actions">
+              <Link to="/splitdumb/" className="btn btn-secondary">{t('common.backHome')}</Link>
+            </div>
           </>
         )}
 
         {effectiveStatus === 'invalid' && (
           <>
-            <div className="icon-badge is-round is-slate"><LinkIcon size={22} /></div>
-            <h2 style={{ margin: '0 0 8px', fontSize: '1.15rem' }}>{t('join.invalidTitle')}</h2>
-            <p style={{ color: 'var(--text-dim)', fontSize: '0.88rem', margin: '0 0 20px', lineHeight: 1.5 }}>
-              {t('join.invalidSub')}
-            </p>
-            <Link to="/splitdumb/" className="btn btn-secondary">{t('common.backHome')}</Link>
+            <div className="auth-card-icon"><span className="icon-badge is-round is-slate" style={{ margin: 0 }}><LinkIcon size={22} /></span></div>
+            <h2 className="auth-card-title">{t('join.invalidTitle')}</h2>
+            <p className="auth-card-sub">{t('join.invalidSub')}</p>
+            <div className="auth-card-actions">
+              <Link to="/splitdumb/" className="btn btn-secondary">{t('common.backHome')}</Link>
+            </div>
           </>
         )}
 
         {effectiveStatus === 'error' && (
           <>
-            <div className="icon-badge is-round is-amber"><AlertTriangleIcon size={22} /></div>
-            <h2 style={{ margin: '0 0 8px', fontSize: '1.15rem' }}>{t('join.errorTitle')}</h2>
-            <p style={{ color: 'var(--text-dim)', fontSize: '0.88rem', margin: '0 0 20px' }}>{errorMsg}</p>
-            <Link to="/splitdumb/" className="btn btn-secondary">{t('common.backHome')}</Link>
+            <div className="auth-card-icon"><span className="icon-badge is-round is-amber" style={{ margin: 0 }}><AlertTriangleIcon size={22} /></span></div>
+            <h2 className="auth-card-title">{t('join.errorTitle')}</h2>
+            <p className="auth-card-sub">{errorMsg}</p>
+            <div className="auth-card-actions">
+              <Link to="/splitdumb/" className="btn btn-secondary">{t('common.backHome')}</Link>
+            </div>
           </>
         )}
       </div>

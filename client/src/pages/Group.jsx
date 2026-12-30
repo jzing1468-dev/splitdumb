@@ -191,14 +191,12 @@ function Group() {
     if (errorStatus === 401 || errorCode === 'GROUP_ACCESS_REQUIRED') {
       const loginUrl = `${AUTH_SERVICE}/login?from=${encodeURIComponent(window.location.href)}`;
       return (
-        <div style={{ maxWidth: 420, margin: '36px auto', padding: '0 16px' }}>
-          <div className="card" style={{ textAlign: 'center', padding: '28px 22px' }}>
-            <div className="icon-badge is-round is-slate"><LockIcon size={22} /></div>
-            <h2 style={{ margin: '0 0 8px', fontSize: '1.15rem' }}>{t('group.accessRequiredTitle')}</h2>
-            <p style={{ color: 'var(--text-dim)', fontSize: '0.88rem', margin: '0 0 20px', lineHeight: 1.5 }}>
-              {t('group.accessRequiredSub')}
-            </p>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <div className="auth-card-wrap">
+          <div className="card auth-card">
+            <div className="auth-card-icon"><span className="icon-badge is-round is-slate" style={{ margin: 0 }}><LockIcon size={22} /></span></div>
+            <h2 className="auth-card-title">{t('group.accessRequiredTitle')}</h2>
+            <p className="auth-card-sub">{t('group.accessRequiredSub')}</p>
+            <div className="auth-card-actions">
               <Link to="/splitdumb/" className="btn btn-secondary">{t('common.backHome')}</Link>
               <a href={loginUrl} className="inline-icon" style={{ color: 'var(--text-dim)', fontSize: '0.8rem', textDecoration: 'none', marginTop: 4, justifyContent: 'center' }}>
                 <LockIcon size={13} />
@@ -211,14 +209,14 @@ function Group() {
     }
     if (errorStatus === 410 || errorCode === 'GROUP_ARCHIVED') {
       return (
-        <div style={{ maxWidth: 420, margin: '36px auto', padding: '0 16px' }}>
-          <div className="card" style={{ textAlign: 'center', padding: '28px 22px' }}>
-            <div className="icon-badge is-round is-amber"><ArchiveIcon size={22} /></div>
-            <h2 style={{ margin: '0 0 8px', fontSize: '1.15rem' }}>{t('group.archivedTitle')}</h2>
-            <p style={{ color: 'var(--text-dim)', fontSize: '0.88rem', margin: '0 0 20px', lineHeight: 1.5 }}>
-              {t('group.archivedSub')}
-            </p>
-            <Link to="/splitdumb/" className="btn btn-secondary">{t('common.backHome')}</Link>
+        <div className="auth-card-wrap">
+          <div className="card auth-card">
+            <div className="auth-card-icon"><span className="icon-badge is-round is-amber" style={{ margin: 0 }}><ArchiveIcon size={22} /></span></div>
+            <h2 className="auth-card-title">{t('group.archivedTitle')}</h2>
+            <p className="auth-card-sub">{t('group.archivedSub')}</p>
+            <div className="auth-card-actions">
+              <Link to="/splitdumb/" className="btn btn-secondary">{t('common.backHome')}</Link>
+            </div>
           </div>
         </div>
       );
