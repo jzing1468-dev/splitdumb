@@ -148,8 +148,8 @@ function GroupInfoSheet({ open, onClose, info, loading, error, notes = [], membe
   }, [open, inline]);
 
   const noDataYet = data == null;
-  const showSkeleton = open && noDataYet && loading && !infoError;
-  const showLoadError = open && noDataYet && infoError;
+  const showSkeleton = open && section !== 'notes' && noDataYet && loading && !infoError;
+  const showLoadError = open && section !== 'notes' && noDataYet && infoError;
 
   const innerBody = (
     <>
@@ -191,7 +191,7 @@ function GroupInfoSheet({ open, onClose, info, loading, error, notes = [], membe
         adapter={adapter}
         onRefresh={onRefresh}
         onCountChange={setLiveNoteCount}
-        onEscapeBottom={() => setSection('stay')}
+        onEscapeBottom={inline ? undefined : () => setSection('stay')}
         onCloseRequest={onClose}
       />
       {confirmState && (

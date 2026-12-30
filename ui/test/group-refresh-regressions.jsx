@@ -46,7 +46,7 @@ async function setup() {
   localStorage.removeItem('splitdumb_groups');
   root = createRoot(host);
   await act(async () => { root.render(<I18nProvider initialLang="en"><MemoryRouter initialEntries={['/splitdumb/group/RACE01']}><Routes><Route path="/splitdumb/group/:code" element={<Group />} /></Routes></MemoryRouter></I18nProvider>); });
-  await click('Group info'); await click('Notes'); await click('Booking');
+  await click('Trip'); await click('Notes'); await click('Booking');
   await click('Pin');
   await click('Edit');
   await act(async () => {

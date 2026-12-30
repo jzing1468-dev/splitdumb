@@ -5421,3 +5421,49 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
   opacity: 0.55;
   cursor: default;
 }
+
+/* Wave 2: Shared destructive pill, inline invalid state, and Settle readiness banner */
+.btn-danger-pill {
+  width: auto;
+  background: var(--red-dim);
+  color: var(--red);
+  border: 1px solid color-mix(in srgb, var(--red) 28%, transparent);
+  border-radius: 999px;
+  font-weight: 600;
+  transition: background var(--transition), border-color var(--transition);
+}
+.btn-danger-pill:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--red) 16%, var(--surface));
+  border-color: color-mix(in srgb, var(--red) 45%, transparent);
+}
+.form-input.is-invalid {
+  border-color: var(--red);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--red) 18%, transparent);
+}
+.shell-settle-readiness-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 9px 12px;
+  margin: 0 0 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface2);
+  font-size: 0.8rem;
+  color: var(--text-dim);
+}
+.shell-settle-readiness-banner.is-updated {
+  border-color: rgba(217, 119, 6, 0.45);
+  background: rgba(217, 119, 6, 0.10);
+  color: var(--amber-text);
+}
+.shell-settle-readiness-banner-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 500;
+  min-width: 0;
+  flex: 1;
+}

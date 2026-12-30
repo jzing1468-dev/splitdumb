@@ -1,6 +1,5 @@
-import { useState, useMemo, useRef } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import { CURRENCIES, DEFAULT_CURRENCY, formatMoney, getCurrencySymbol } from '@splitdumb/core/currencies';
-import NumberInput from './NumberInput';
 import { useI18n } from './i18n';
 import { copyText } from './clipboard';
 import { CloseIcon, RefreshIcon, AlertTriangleIcon, CheckIcon, PaperclipIcon } from './Icons';
@@ -57,6 +56,14 @@ function AddSettlement({ members, debts, balances = null, baseCurrency = DEFAULT
   const [fetchingRate, setFetchingRate] = useState(false);
   const [rateError, setRateError] = useState('');
   const rateReqRef = useRef(0);
+
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key === 'Escape' && !saving) onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose, saving]);
 
   const parsedRate = parseFloat(exchangeRate);
   const hasValidRate = Number.isFinite(parsedRate) && parsedRate > 0;
@@ -221,7 +228,7 @@ function AddSettlement({ members, debts, balances = null, baseCurrency = DEFAULT
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={e => e.stopPropagation()}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label={t('settle.title')} onClick={e => e.stopPropagation()}>
         <div className="modal-header">
           <h2 className="modal-title">{t('settle.title')}</h2>
           <button type="button" className="modal-close" onClick={onClose} aria-label={t('common.close')}><CloseIcon size={16} /></button>
@@ -295,8 +302,16 @@ function AddSettlement({ members, debts, balances = null, baseCurrency = DEFAULT
             <label className="form-label">
               {t('settle.amount')}{(convertEnabled || currencyMode === 'variable' || baseCurrency !== DEFAULT_CURRENCY) ? ` (${baseCurrency})` : ''}
             </label>
-            <NumberInput step="0.01" min="0.01" placeholder="0.00"
-              value={amount} onChange={e => setAmount(e.target.value)} />
+            <input
+              type="number"
+              inputMode="decimal"
+              className="form-input"
+              step="0.01"
+              min="0.01"
+              placeholder="0.00"
+              value={amount}
+              onChange={e => setAmount(e.target.value)}
+            />
             {outstanding > 0 ? (
               <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: 4 }}>
                 {t('settle.suggested', { amount: formatMoney(outstanding, baseCurrency) })}

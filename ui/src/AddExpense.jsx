@@ -11,11 +11,11 @@ import {
   DailySplitIcon,
   CloseIcon,
   RefreshIcon,
-  ZapIcon,
   FileTextIcon,
   CheckIcon,
   ChevronDownIcon,
   CategoryIcon,
+  TrashIcon,
 } from './Icons';
 
 function scalePayerAmounts(rawPayers, factor, targetTotal) {
@@ -167,6 +167,7 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [pendingSubmitPayload]);
+
   const actorMember = useMemo(
     () => (members || []).find(m => m.id === actor?.id) || null,
     [members, actor?.id]
@@ -332,6 +333,17 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
   const [serverError, setServerError] = useState('');
   const errorRef = useRef(null);
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (pendingSubmitPayload) return undefined;
+    const onKey = (e) => {
+      if (e.key === 'Escape' && !loading && document.querySelectorAll('[role="dialog"][aria-modal="true"]').length <= 1) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [pendingSubmitPayload, loading, onClose]);
 
   const [pendingFiles, setPendingFiles] = useState([]);
   const [pendingFileUrls, setPendingFileUrls] = useState([]);
@@ -1088,9 +1100,12 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
     { key: 'percentage', label: t('exp.percentage') },
   ];
 
+  const descInvalid = submitAttempted && !description.trim();
+  const amountInvalid = submitAttempted && payers.length === 0 && splitType !== 'itemized' && (!(parseFloat(amount) > 0));
+
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={e => e.stopPropagation()}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label={isEditing ? t('exp.editTitle') : isDuplicate ? t('exp.duplicateTitle') : t('exp.addTitle')} onClick={e => e.stopPropagation()}>
         <div className="modal-header">
           <h2 className="modal-title">{isEditing ? t('exp.editTitle') : isDuplicate ? t('exp.duplicateTitle') : t('exp.addTitle')}</h2>
           <button className="modal-close" onClick={onClose} aria-label={t('common.close')}><CloseIcon size={16} /></button>
@@ -1099,7 +1114,7 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
         <form onSubmit={handleSubmit} noValidate>
           <div className="form-group">
             <label className="form-label">{t('exp.description')}</label>
-            <input className="form-input" placeholder={t('exp.descPlaceholder')} value={description}
+            <input className={`form-input${descInvalid ? ' is-invalid' : ''}`} placeholder={t('exp.descPlaceholder')} value={description}
               onChange={e => setDescription(e.target.value)} maxLength={200} autoFocus />
           </div>
 
@@ -1132,7 +1147,7 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
                       {formatMoney(payers.reduce((s, p) => s + (parseFloat(p.amount) || 0), 0), currency)}
                     </div>
                   ) : (
-                    <NumberInput id="expense-amount-input" step="0.01" min="0.01" placeholder="0.00"
+                    <input id="expense-amount-input" type="number" inputMode="decimal" className={`form-input${amountInvalid ? ' is-invalid' : ''}`} step="0.01" min="0.01" placeholder="0.00"
                       value={amount} onChange={e => setAmount(e.target.value)} />
                   )}
                 </div>
@@ -1143,7 +1158,7 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
                   {formatMoney(payers.reduce((s, p) => s + (parseFloat(p.amount) || 0), 0), baseCurrency)}
                 </div>
               ) : (
-                <NumberInput id="expense-amount-input" step="0.01" min="0.01" placeholder="0.00"
+                <input id="expense-amount-input" type="number" inputMode="decimal" className={`form-input${amountInvalid ? ' is-invalid' : ''}`} step="0.01" min="0.01" placeholder="0.00"
                   value={amount} onChange={e => setAmount(e.target.value)} />
               )
             )}
@@ -1227,18 +1242,24 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
             </div>
           </div>
 
-          <div className="form-group">
-            <label className="form-label">{t('exp.paidBy')}</label>
-            {payers.length === 0 ? (
-              <select className="form-input" value={payerId} onChange={e => setPayerId(e.target.value)}>
-                <option value="">{t('exp.selectPlaceholder')}</option>
-                {members?.map(m => (
-                  <option key={m.id} value={m.id}>{m.name}</option>
-                ))}
-              </select>
-            ) : (
-              <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>{t('exp.singlePayerHidden')}</div>
-            )}
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+            <div className="form-group">
+              <label className="form-label">{t('exp.paidBy')}</label>
+              {payers.length === 0 ? (
+                <select className="form-input" value={payerId} onChange={e => setPayerId(e.target.value)}>
+                  <option value="">{t('exp.selectPlaceholder')}</option>
+                  {members?.map(m => (
+                    <option key={m.id} value={m.id}>{m.name}</option>
+                  ))}
+                </select>
+              ) : (
+                <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)', paddingTop: 8 }}>{t('exp.singlePayerHidden')}</div>
+              )}
+            </div>
+            <div className="form-group">
+              <label className="form-label" htmlFor="expense-date-input">{t('exp.date')}</label>
+              <input id="expense-date-input" className="form-input" type="date" value={date} onChange={e => setDate(e.target.value)} />
+            </div>
           </div>
 
           {features.multiPayer && (
@@ -1266,7 +1287,7 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
                       onChange={e => setPayers(prev => prev.map((pp, i) => i === idx ? { ...pp, member_id: e.target.value } : pp))}>
                       {members?.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
                     </select>
-                    <NumberInput step="0.01" min="0.01" style={{ width: 100 }}
+                    <input type="number" inputMode="decimal" className="form-input" step="0.01" min="0.01" style={{ width: 100 }}
                       value={p.amount?.toString() || ''}
                       onChange={e => setPayers(prev => prev.map((pp, i) => i === idx ? { ...pp, amount: e.target.value } : pp))} />
                     <button type="button" className="btn btn-ghost btn-xs" onClick={() => setPayers(prev => prev.filter((_, i) => i !== idx))} title={t('exp.remove')} aria-label={t('exp.remove')}><CloseIcon size={12} /></button>
@@ -1781,7 +1802,7 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
                   <div key={id} className="share-section">
                     <span className="member-dot" style={{ background: m?.color }} />
                     <span style={{ flex: 1, fontWeight: 500 }}>{m?.name}</span>
-                    <NumberInput step="0.01" min="0" placeholder="0.00" style={{ width: 130 }}
+                    <input type="number" inputMode="decimal" className="form-input" step="0.01" min="0" placeholder="0.00" style={{ width: 130 }}
                       value={exactAmounts[id] ?? ''}
                       onChange={e => setExactAmounts(prev => ({ ...prev, [id]: e.target.value }))} />
                   </div>
@@ -1905,7 +1926,7 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
                       ))}
                       {b.roundingNote && (
                         <div className="breakdown-note" style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                          <ZapIcon size={12} />
+                          <CalendarRangeIcon size={12} />
                           <span>{t(b.roundingNote.direction === 'add' ? 'exp.roundingAdd' : 'exp.roundingSub', { amount: formatMoney(Math.abs(b.roundingNote.amount), baseCurrency), name: b.roundingNote.recipient })}</span>
                         </div>
                       )}
@@ -1925,7 +1946,7 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
                       ))}
                       {b.roundingNote && (
                         <div className="breakdown-note" style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                          <ZapIcon size={12} />
+                          <CalendarRangeIcon size={12} />
                           <span>{t(b.roundingNote.direction === 'add' ? 'exp.roundingAdd' : 'exp.roundingSub', { amount: formatMoney(Math.abs(b.roundingNote.amount), baseCurrency), name: b.roundingNote.recipient })}</span>
                         </div>
                       )}
@@ -1951,7 +1972,6 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
                   {[
                     notes.trim() ? t('exp.noteBadge') : null,
                     pendingFiles.length > 0 ? t(pendingFiles.length === 1 ? 'exp.filesOne' : 'exp.filesMany', { count: pendingFiles.length }) : null,
-                    date,
                   ].filter(Boolean).join(' · ')}
                 </span>
               )}
@@ -1981,7 +2001,7 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
               {pendingFiles.length > 0 && (
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
                   {pendingFiles.map((file, i) => (
-                    <div key={i} style={{ position: 'relative', width: 72, height: 72 }}>
+                    <div key={i} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', width: 72, gap: 4 }}>
                       {file.type.startsWith('image/') && pendingFileUrls[i] ? (
                         <img src={pendingFileUrls[i]} alt={file.name}
                           style={{ width: 72, height: 72, objectFit: 'cover', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border)' }} />
@@ -1992,14 +2012,18 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
                           <FileTextIcon size={24} />
                         </div>
                       )}
-                      <button type="button" onClick={() => setPendingFiles(prev => prev.filter((_, idx) => idx !== i))}
-                        style={{ position: 'absolute', top: -4, right: -4, width: 18, height: 18, borderRadius: '50%',
-                          background: 'var(--red)', color: '#fff', border: 'none', fontSize: '0.65rem',
-                          cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-                        title={t('exp.remove')} aria-label={t('exp.remove')}><CloseIcon size={11} /></button>
-                      <div style={{ fontSize: '0.55rem', textAlign: 'center', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      <div style={{ width: '100%', fontSize: '0.55rem', textAlign: 'center', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                         {file.name}
                       </div>
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-danger-pill"
+                        style={{ padding: '2px 8px', fontSize: '0.68rem' }}
+                        onClick={() => setPendingFiles(prev => prev.filter((_, idx) => idx !== i))}
+                      >
+                        <TrashIcon size={10} />
+                        <span>{t('exp.remove')}</span>
+                      </button>
                     </div>
                   ))}
                 </div>
@@ -2014,11 +2038,6 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
               </label>
             </div>
           )}
-
-          <div className="form-group">
-            <label className="form-label">{t('exp.date')}</label>
-            <input className="form-input" type="date" value={date} onChange={e => setDate(e.target.value)} />
-          </div>
             </>
           )}
 

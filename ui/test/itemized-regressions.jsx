@@ -402,7 +402,7 @@ await test('AddExpense displays clear missing-field warnings in EN and ZH and cl
   alert = host.querySelector('[role="alert"]');
   assert(alert && alert.textContent.includes('Select both check-in and check-out dates'), `Expected date warning: ${alert?.textContent}`);
 
-  const dateInputs = [...host.querySelectorAll('input[type="date"]')];
+  const dateInputs = [...host.querySelectorAll('input[type="date"]:not(#expense-date-input)')];
   await setInputEl(dateInputs[0], '2026-12-20');
   await setInputEl(dateInputs[1], '2026-12-20');
   alert = host.querySelector('[role="alert"]');

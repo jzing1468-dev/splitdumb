@@ -1,12 +1,14 @@
 import { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { api, API_BASE } from '../api';
-import { useI18n, FileTextIcon, CloseIcon, ExternalLinkIcon } from '@splitdumb/ui';
+import { useI18n, ConfirmDialog, FileTextIcon, CloseIcon, ExternalLinkIcon, TrashIcon } from '@splitdumb/ui';
 
 function AttachmentManager({ code, expenseId, readOnly = false }) {
   const { t } = useI18n();
   const [attachments, setAttachments] = useState([]);
   const [uploading, setUploading] = useState(false);
+  const [error, setError] = useState('');
+  const [confirmDeleteAtt, setConfirmDeleteAtt] = useState(null);
   const [previewAtt, setPreviewAtt] = useState(null);
 
   useEffect(() => {
@@ -21,7 +23,10 @@ function AttachmentManager({ code, expenseId, readOnly = false }) {
   useEffect(() => {
     if (!previewAtt) return;
     const onKeyDown = (e) => {
-      if (e.key === 'Escape') setPreviewAtt(null);
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setPreviewAtt(null);
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -31,25 +36,26 @@ function AttachmentManager({ code, expenseId, readOnly = false }) {
     const file = e.target.files[0];
     if (!file) return;
     setUploading(true);
+    setError('');
     try {
       const att = await api.uploadAttachment(code, expenseId, file);
       setAttachments(prev => [...prev, att]);
     } catch (err) {
-      alert('Upload failed: ' + err.message);
+      setError(`${t('att.uploadFailed')}: ${err.message}`);
     } finally {
       setUploading(false);
       e.target.value = '';
     }
   };
 
-  const handleDelete = async (e, id) => {
-    e.stopPropagation();
+  const performDelete = async (id) => {
+    setError('');
     try {
       await api.deleteAttachment(code, id);
       setAttachments(prev => prev.filter(a => a.id !== id));
       setPreviewAtt(prev => (prev && prev.id === id ? null : prev));
     } catch (err) {
-      alert('Delete failed: ' + err.message);
+      setError(`${t('att.deleteFailed')}: ${err.message}`);
     }
   };
 
@@ -57,18 +63,19 @@ function AttachmentManager({ code, expenseId, readOnly = false }) {
 
   return (
     <div onClick={(e) => e.stopPropagation()}>
+      {error && <div className="error" role="alert" style={{ margin: '0 0 8px', fontSize: '0.78rem' }}>{error}</div>}
       {attachments.length > 0 && (
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: readOnly ? 4 : 8, marginTop: readOnly ? 6 : 0 }}>
           {attachments.map(att => {
             const url = fileUrlFor(att);
             const isImage = att.mimetype?.startsWith('image/');
             return (
-              <div key={att.id} style={{ position: 'relative', width: 76 }}>
+              <div key={att.id} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', width: 76, gap: 4 }}>
                 {isImage ? (
                   <button
                     type="button"
                     onClick={(e) => { e.stopPropagation(); setPreviewAtt(att); }}
-                    title={`View ${att.filename}`}
+                    title={t('att.viewFile', { name: att.filename })}
                     style={{
                       padding: 0, border: 'none', background: 'transparent', cursor: 'pointer',
                       display: 'block', width: 76, textAlign: 'center', color: 'inherit',
@@ -96,7 +103,7 @@ function AttachmentManager({ code, expenseId, readOnly = false }) {
                     target="_blank"
                     rel="noopener noreferrer"
                     onClick={(e) => e.stopPropagation()}
-                    title={`Open ${att.filename}`}
+                    title={t('att.openFile', { name: att.filename })}
                     style={{
                       display: 'block', width: 76, textDecoration: 'none', color: 'inherit', textAlign: 'center',
                     }}
@@ -120,16 +127,12 @@ function AttachmentManager({ code, expenseId, readOnly = false }) {
                 {!readOnly && (
                   <button
                     type="button"
-                    onClick={(e) => handleDelete(e, att.id)}
-                    style={{
-                      position: 'absolute', top: -5, right: -5, width: 20, height: 20, borderRadius: '50%',
-                      background: 'var(--red)', color: '#fff', border: 'none', fontSize: '0.65rem',
-                      cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
-                    }}
-                    title="Remove attachment"
-                    aria-label="Remove attachment"
+                    className="btn btn-xs btn-danger-pill"
+                    style={{ padding: '2px 8px', fontSize: '0.68rem' }}
+                    onClick={(e) => { e.stopPropagation(); setConfirmDeleteAtt(att); }}
                   >
-                    <CloseIcon size={11} />
+                    <TrashIcon size={10} />
+                    <span>{t('att.remove')}</span>
                   </button>
                 )}
               </div>
@@ -142,6 +145,21 @@ function AttachmentManager({ code, expenseId, readOnly = false }) {
           <span className="btn btn-ghost btn-xs">{uploading ? t('att.uploading') : t('att.upload')}</span>
           <input type="file" accept="image/*,.pdf" onChange={handleUpload} style={{ display: 'none' }} disabled={uploading} />
         </label>
+      )}
+      {confirmDeleteAtt && (
+        <ConfirmDialog
+          title={t('att.deleteTitle')}
+          message={t('att.deleteMsg', { name: confirmDeleteAtt.filename })}
+          confirmLabel={t('common.delete')}
+          destructive
+          showTrash
+          onConfirm={async () => {
+            const id = confirmDeleteAtt.id;
+            setConfirmDeleteAtt(null);
+            await performDelete(id);
+          }}
+          onClose={() => setConfirmDeleteAtt(null)}
+        />
       )}
       {previewAtt && createPortal(
         <div

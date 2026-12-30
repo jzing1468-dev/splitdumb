@@ -322,7 +322,11 @@ function NotesWorkspace({ ref, active = false, notes = [], members = [], actor, 
 
   useEffect(() => {
     if (!active) return undefined;
-    const onKey = (e) => { if (e.key === 'Escape') escapeRef.current(e); };
+    const onKey = (e) => {
+      if (e.key !== 'Escape') return;
+      if (e.defaultPrevented || document.querySelector('.modal-backdrop, [role="dialog"][aria-modal="true"]')) return;
+      escapeRef.current(e);
+    };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [active]);

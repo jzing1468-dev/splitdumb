@@ -35,7 +35,20 @@ function Admin() {
 
   // Manage modal & confirm dialog
   const [managingCode, setManagingCode] = useState(null);
+  const [manageError, setManageError] = useState('');
   const [confirmState, setConfirmState] = useState(null);
+
+  useEffect(() => {
+    if (!managingCode || confirmState) return undefined;
+    const onKey = (e) => {
+      if (e.key === 'Escape' && document.querySelectorAll('[role="dialog"][aria-modal="true"]').length <= 1) {
+        setManagingCode(null);
+        setManageError('');
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [managingCode, confirmState]);
 
   const loadGroups = async () => {
     setLoading(true);
@@ -106,14 +119,16 @@ function Admin() {
     }
   };
 
-  const runGroupAction = async (code, fn) => {
+  const runGroupAction = async (code, fn, { inModal = false } = {}) => {
     setBusyCode(code);
-    setError('');
+    if (inModal) setManageError('');
+    else setError('');
     try {
       const updated = await fn();
       if (updated) replaceGroup(updated);
     } catch (err) {
       if (err.status === 401 || err.status === 403) setAuthUser(null);
+      else if (inModal) setManageError(err.message || t('common.actionFailed'));
       else setError(err.message || t('common.actionFailed'));
     } finally {
       setBusyCode(null);
@@ -396,14 +411,15 @@ function Admin() {
       )}
 
       {managedGroup && (
-        <div className="modal-backdrop" onClick={() => setManagingCode(null)}>
-          <div className="modal" onClick={e => e.stopPropagation()} style={{ maxWidth: 440 }}>
+        <div className="modal-backdrop" onClick={() => { setManagingCode(null); setManageError(''); }}>
+          <div className="modal" role="dialog" aria-modal="true" aria-label={managedGroup.name} onClick={e => e.stopPropagation()} style={{ maxWidth: 440 }}>
             <div className="modal-header">
               <div className="modal-title" style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
                 {managedGroup.name}
               </div>
-              <button type="button" className="btn btn-ghost btn-xs" onClick={() => setManagingCode(null)} aria-label={t('common.close')}><CloseIcon size={14} /></button>
+              <button type="button" className="modal-close" onClick={() => { setManagingCode(null); setManageError(''); }} aria-label={t('common.close')}><CloseIcon size={16} /></button>
             </div>
+            {manageError && <div className="error" role="alert" style={{ marginBottom: 12 }}>{manageError}</div>}
             <div className="admin-manage-list">
               <div className="admin-manage-row">
                 <div className="admin-manage-info">
@@ -421,7 +437,7 @@ function Admin() {
                   onClick={() => runGroupAction(managedGroup.code, () =>
                     api.updateGroupSettings(managedGroup.code, {
                       retention_mode: managedGroup.retention_mode === 'evergreen' ? 'auto_archive' : 'evergreen',
-                    })
+                    }), { inModal: true }
                   )}
                 >
                   {managedGroup.retention_mode === 'evergreen' ? t('admin.setAutoArchive90') : t('admin.setEvergreen')}
@@ -440,7 +456,7 @@ function Admin() {
                   onClick={() => runGroupAction(managedGroup.code, () =>
                     api.updateGroupSettings(managedGroup.code, {
                       default_lang: managedGroup.default_lang === 'zh' ? 'en' : 'zh',
-                    })
+                    }), { inModal: true }
                   )}
                 >
                   {managedGroup.default_lang === 'zh' ? t('home.langZh') : t('home.langEn')}
@@ -461,7 +477,7 @@ function Admin() {
                   onClick={() => runGroupAction(managedGroup.code, () =>
                     api.updateGroupSettings(managedGroup.code, {
                       currency_mode: managedGroup.currency_mode === 'variable' ? 'fixed' : 'variable',
-                    })
+                    }), { inModal: true }
                   )}
                 >
                   {managedGroup.currency_mode === 'variable' ? t('admin.currencyModeVariable') : t('admin.currencyModeFixed')}
@@ -483,9 +499,9 @@ function Admin() {
                     const prevCur = managedGroup.base_currency || DEFAULT_CURRENCY;
                     if (nextCur === prevCur) return;
                     const applyChange = () => runGroupAction(managedGroup.code, () =>
-                      api.updateGroupSettings(managedGroup.code, { base_currency: nextCur })
+                      api.updateGroupSettings(managedGroup.code, { base_currency: nextCur }), { inModal: true }
                     );
-                    if ((managedGroup.expense_count || 0) > 0) {
+                    if ((managedGroup.expense_count || 0) > 0 || (managedGroup.settlement_count || 0) > 0) {
                       askConfirm(
                         t('admin.baseCurrencyConfirmTitle'),
                         t('admin.baseCurrencyConfirmMsg', { from: prevCur, to: nextCur }),
@@ -519,7 +535,7 @@ function Admin() {
                   className="btn btn-secondary btn-xs"
                   disabled={busyCode === managedGroup.code}
                   onClick={() => runGroupAction(managedGroup.code, () =>
-                    managedGroup.is_archived ? api.reopenGroup(managedGroup.code) : api.archiveGroup(managedGroup.code)
+                    managedGroup.is_archived ? api.reopenGroup(managedGroup.code) : api.archiveGroup(managedGroup.code), { inModal: true }
                   )}
                 >
                   {managedGroup.is_archived ? (managedGroup.retention_mode === 'evergreen' ? t('admin.reopenEvergreen') : t('admin.reopen90')) : t('admin.archiveNow')}
@@ -539,7 +555,7 @@ function Admin() {
                     className="btn btn-secondary btn-xs"
                     disabled={busyCode === managedGroup.code}
                     onClick={() => runGroupAction(managedGroup.code, () =>
-                      api.updateGroupSettings(managedGroup.code, { invite_enabled: !managedGroup.invite_enabled })
+                      api.updateGroupSettings(managedGroup.code, { invite_enabled: !managedGroup.invite_enabled }), { inModal: true }
                     )}
                   >
                     {managedGroup.invite_enabled ? t('admin.pauseInvites') : t('admin.resumeInvites')}
@@ -548,7 +564,7 @@ function Admin() {
                     type="button"
                     className="btn btn-secondary btn-xs"
                     disabled={busyCode === managedGroup.code}
-                    onClick={() => runGroupAction(managedGroup.code, () => api.rotateInvite(managedGroup.code))}
+                    onClick={() => runGroupAction(managedGroup.code, () => api.rotateInvite(managedGroup.code), { inModal: true })}
                   >
                     {t('admin.rotateLink')}
                   </button>
@@ -567,7 +583,7 @@ function Admin() {
                   className="btn btn-secondary btn-xs"
                   disabled={busyCode === managedGroup.code}
                   onClick={() => runGroupAction(managedGroup.code, () =>
-                    api.updateGroupSettings(managedGroup.code, { roster_locked: !managedGroup.roster_locked })
+                    api.updateGroupSettings(managedGroup.code, { roster_locked: !managedGroup.roster_locked }), { inModal: true }
                   )}
                 >
                   {managedGroup.roster_locked ? t('admin.unlockRoster') : t('admin.lockRoster')}
@@ -586,7 +602,7 @@ function Admin() {
                   onClick={() => askConfirm(
                     t('admin.revokeConfirmTitle'),
                     t('admin.revokeConfirmMsg', { name: managedGroup.name }),
-                    () => runGroupAction(managedGroup.code, () => api.revokeGroupAccess(managedGroup.code)),
+                    () => runGroupAction(managedGroup.code, () => api.revokeGroupAccess(managedGroup.code), { inModal: true }),
                     t('admin.revokeConfirmBtn')
                   )}
                 >
@@ -614,7 +630,7 @@ function Admin() {
                         setGroups(prev => prev.filter(g => g.code !== managedGroup.code));
                         setManagingCode(null);
                       } catch (err) {
-                        setError(err.message || t('common.deleteFailed'));
+                        setManageError(err.message || t('common.deleteFailed'));
                       } finally {
                         setBusyCode(null);
                       }

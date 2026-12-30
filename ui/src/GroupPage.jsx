@@ -313,6 +313,7 @@ function GroupPage({
   const [qaExpanded, setQaExpanded] = useState(false);
   const [qaSaving, setQaSaving] = useState(false);
   const [qaError, setQaError] = useState('');
+  const qaAmtRef = useRef(null);
   const [showMoreMenu, setShowMoreMenu] = useState(false);
   const moreMenuRef = useRef(null);
   const moreMenuPanelRef = useRef(null);
@@ -351,10 +352,11 @@ function GroupPage({
   const [showProfileEdit, setShowProfileEdit] = useState(false);
   const [copiedPay, setCopiedPay] = useState(null);
   const [showConfirmed, setShowConfirmed] = useState(false);
-  const [showSettlementHistory, setShowSettlementHistory] = useState(true);
+  const [showSettlementHistory, setShowSettlementHistory] = useState(false);
   const [historyFilter, setHistoryFilter] = useState('all');
   const [showAccessModal, setShowAccessModal] = useState(false);
   const [accessBusy, setAccessBusy] = useState(false);
+  const [accessError, setAccessError] = useState('');
   const [editingGroupName, setEditingGroupName] = useState(false);
   const [groupNameDraft, setGroupNameDraft] = useState('');
   const [savingGroupName, setSavingGroupName] = useState(false);
@@ -442,6 +444,29 @@ function GroupPage({
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [showReadinessPanel]);
+
+  useEffect(() => {
+    if (!showAccessModal || confirmDialog) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape' && document.querySelectorAll('[role="dialog"][aria-modal="true"]').length <= 1) {
+        setShowAccessModal(false);
+        setAccessError('');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showAccessModal, confirmDialog]);
+
+  useEffect(() => {
+    if (!showSubgroupModal || confirmDialog) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape' && document.querySelectorAll('[role="dialog"][aria-modal="true"]').length <= 1) {
+        setShowSubgroupModal(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showSubgroupModal, confirmDialog]);
 
   useLayoutEffect(() => {
     if (!showMoreMenu) return;
@@ -774,15 +799,23 @@ function GroupPage({
     }
   };
 
-  const handleDeleteSettlementProof = async (attId) => {
+  const handleDeleteSettlementProof = (attId, filename) => {
     if (!adapter.deleteSettlementAttachment) return;
-    setError('');
-    try {
-      await adapter.deleteSettlementAttachment(attId);
-      if (refreshLedger) refreshLedger();
-    } catch (err) {
-      setError(err.message);
-    }
+    askConfirm(
+      t('gp.deleteProofTitle'),
+      t('gp.deleteProofMsg', { name: filename || '' }),
+      async () => {
+        setError('');
+        try {
+          await adapter.deleteSettlementAttachment(attId);
+          if (refreshLedger) refreshLedger();
+        } catch (err) {
+          setError(err.message);
+        }
+      },
+      t('common.delete'),
+      { destructive: true, showTrash: true }
+    );
   };
 
   const unconfirmSettlement = (id) => {
@@ -794,11 +827,19 @@ function GroupPage({
     }, t('gp.unconfirmBtn'), { destructive: false, showTrash: false });
   };
 
-  const disputeSettlement = async (id) => {
-    try {
-      await adapter.disputeSettlement(id);
-      if (refreshLedger) refreshLedger();
-    } catch (err) { setError(err.message); }
+  const disputeSettlement = (id) => {
+    askConfirm(
+      t('gp.disputeConfirmTitle'),
+      t('gp.disputeConfirmMsg'),
+      async () => {
+        try {
+          await adapter.disputeSettlement(id);
+          if (refreshLedger) refreshLedger();
+        } catch (err) { setError(err.message); }
+      },
+      t('gp.disputeBtn'),
+      { destructive: true, showTrash: false }
+    );
   };
 
   const cancelSettlement = async (id) => {
@@ -1392,7 +1433,7 @@ function GroupPage({
                   <button
                     type="button"
                     className="shell-more-item"
-                    onClick={() => { setShowMoreMenu(false); setShowAccessModal(true); }}
+                    onClick={() => { setShowMoreMenu(false); setAccessError(''); setShowAccessModal(true); }}
                   >
                     <span>{t('gp.accessBtn')}</span>
                   </button>
@@ -1616,20 +1657,20 @@ function GroupPage({
         </div>
       </nav>
 
-      {/* Slim Warm-Tinted Trip Info Strip (shown only when trip info exists) */}
-      {hasTripTab && tab !== 'trip' && hasTripContent && (
-        <button type="button" className="shell-trip-strip" aria-label="Group info" onClick={() => setTab('trip')}>
+      {/* Slim Warm-Tinted Trip Info Strip (shown only when a note is pinned) */}
+      {hasTripTab && tab !== 'trip' && Boolean(pinnedNoteObj) && (
+        <button type="button" className="shell-trip-strip" aria-label={t('gp.tripInfoTitle')} onClick={() => setTab('trip')}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: 1 }}>
             <span className="shell-trip-badge">{t('gp.tripInfoTag')}</span>
             <span style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {pinnedNoteObj ? (pinnedNoteObj.title || tripStripSummary) : tripStripSummary}
+              {pinnedNoteObj.title || tripStripSummary}
             </span>
           </div>
           <span style={{ fontSize: '0.76rem', fontWeight: 600, color: 'var(--amber-text)', flexShrink: 0 }}>{t('gp.openArrow')}</span>
         </button>
       )}
 
-      {disputedSettlements.length > 0 && (
+      {tab !== 'debts' && disputedSettlements.length > 0 && (
         <div
           role="alert"
           data-testid="disputed-settlements-banner"
@@ -1640,24 +1681,30 @@ function GroupPage({
             justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap',
           }}
         >
-          <span className="shell-banner-msg" style={{ fontSize: '0.8rem', color: 'var(--amber-text)', fontWeight: 600, flex: 1, minWidth: 0 }}>
-            <AlertTriangleIcon size={14} />
-            <span>{t('gp.disputedBanner', { count: disputedSettlements.length, total: fmtMoney(disputedTotal) })}</span>
-          </span>
-          {tab !== 'debts' && (
-            <button
-              type="button"
-              className="btn btn-secondary btn-xs"
-              style={{ width: 'auto', flexShrink: 0 }}
-              onClick={() => setTab('debts')}
-            >
-              {t('gp.unconfirmedBannerBtn')}
-            </button>
-          )}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: 1, minWidth: 0 }}>
+            <span className="shell-banner-msg" style={{ fontSize: '0.8rem', color: 'var(--amber-text)', fontWeight: 600 }}>
+              <AlertTriangleIcon size={14} />
+              <span>{t('gp.disputedBanner', { count: disputedSettlements.length, total: fmtMoney(disputedTotal) })}</span>
+            </span>
+            {pendingSettlements.length > 0 && (
+              <span className="shell-banner-msg" style={{ fontSize: '0.76rem', color: 'var(--text-dim)', fontWeight: 500 }}>
+                <ClockIcon size={13} />
+                <span>{t('gp.unconfirmedBanner', { count: pendingSettlements.length, total: fmtMoney(pendingTotal) })}</span>
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            className="btn btn-secondary btn-xs"
+            style={{ width: 'auto', flexShrink: 0 }}
+            onClick={() => setTab('debts')}
+          >
+            {t('gp.unconfirmedBannerBtn')}
+          </button>
         </div>
       )}
 
-      {pendingSettlements.length > 0 && (
+      {tab !== 'debts' && disputedSettlements.length === 0 && pendingSettlements.length > 0 && (
         <div
           role="status"
           data-testid="unconfirmed-settlements-banner"
@@ -1672,16 +1719,14 @@ function GroupPage({
             <ClockIcon size={14} />
             <span>{t('gp.unconfirmedBanner', { count: pendingSettlements.length, total: fmtMoney(pendingTotal) })}</span>
           </span>
-          {tab !== 'debts' && (
-            <button
-              type="button"
-              className="btn btn-secondary btn-xs"
-              style={{ width: 'auto', flexShrink: 0 }}
-              onClick={() => setTab('debts')}
-            >
-              {t('gp.unconfirmedBannerBtn')}
-            </button>
-          )}
+          <button
+            type="button"
+            className="btn btn-secondary btn-xs"
+            style={{ width: 'auto', flexShrink: 0 }}
+            onClick={() => setTab('debts')}
+          >
+            {t('gp.unconfirmedBannerBtn')}
+          </button>
         </div>
       )}
 
@@ -1702,6 +1747,7 @@ function GroupPage({
                 maxLength={200}
               />
               <input
+                ref={qaAmtRef}
                 className="shell-qa-amt"
                 type="number"
                 inputMode="decimal"
@@ -2226,7 +2272,7 @@ function GroupPage({
                           <div className="expense-actions-expanded" style={{ gap: 8, marginTop: 8 }}>
                             <button className="btn btn-secondary btn-xs" style={{ width: 'auto' }} onClick={(ev) => { ev.stopPropagation(); setDuplicateExpenseId(null); setAddExpenseDraft(null); setEditingExpenseId(e.id); setShowAddExpense(true); }}>{t('common.edit')}</button>
                             <button className="btn btn-secondary btn-xs" style={{ width: 'auto' }} onClick={(ev) => { ev.stopPropagation(); setEditingExpenseId(null); setAddExpenseDraft(null); setDuplicateExpenseId(e.id); setShowAddExpense(true); }}>{t('gp.duplicate')}</button>
-                            <button className="btn btn-xs" style={{ width: 'auto', marginLeft: 'auto', background: 'var(--red-dim)', color: 'var(--red)' }} onClick={(ev) => { ev.stopPropagation(); deleteExpense(e.id); }}>{t('common.delete')}</button>
+                            <button className="btn btn-xs btn-danger-pill" style={{ marginLeft: 'auto' }} onClick={(ev) => { ev.stopPropagation(); deleteExpense(e.id); }}>{t('common.delete')}</button>
                           </div>
                           </div>
                         </div>
@@ -2520,7 +2566,8 @@ function GroupPage({
                     {t('gp.tabSettleFlow')}
                   </button>
                 </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginLeft: 'auto' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginLeft: 'auto', flexWrap: 'wrap' }}>
+                  {settleSub === 'list' && ((expenses || []).length > 0 || (settlements || []).length > 0) && copySummaryBtn}
                   {settleSub === 'list' && Boolean(adapter?.getExchangeRate) && allTx.length > 0 ? (
                     <button
                       type="button"
@@ -2576,13 +2623,55 @@ function GroupPage({
                   <p>{t('gp.settleEmptySub')}</p>
                 </div>
               ) : allSettled && pendingSettlements.length === 0 && disputedSettlements.length === 0 ? (
-                <div className="all-settled">
-                  <span className="icon-badge is-round is-green"><FilledCheckCircleIcon size={24} /></span>
-                  <h3>{t('gp.allSettledTitle')}</h3>
-                  <p>{t('gp.allSettledSub')}</p>
-                </div>
+                Boolean(adapter?.setMemberExpensesDone) && !readiness.allSettled ? (
+                  <div className="all-settled is-empty" data-testid="settle-collecting-even">
+                    <span className="icon-badge is-round is-slate">
+                      <ProgressRingIcon done={readiness.confirmedMembers.length} total={readiness.trackedMembers.length} size={22} />
+                    </span>
+                    <h3>{t('gp.evenWhileCollectingTitle')}</h3>
+                    <p>{t('gp.evenWhileCollectingSub')}</p>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-xs"
+                      style={{ width: 'auto', marginTop: 10 }}
+                      onClick={() => setShowReadinessPanel(true)}
+                    >
+                      {t('gp.readinessViewChecklist')}
+                    </button>
+                  </div>
+                ) : (
+                  <div className="all-settled">
+                    <span className="icon-badge is-round is-green"><FilledCheckCircleIcon size={24} /></span>
+                    <h3>{t('gp.allSettledTitle')}</h3>
+                    <p>{t('gp.allSettledSub')}</p>
+                  </div>
+                )
               ) : (
                 <>
+                  {Boolean(adapter?.setMemberExpensesDone) && ['collecting', 'collecting_updated', 'ready_updated'].includes(readiness.phase) && (() => {
+                    const isUpdated = readiness.phase === 'collecting_updated' || readiness.phase === 'ready_updated';
+                    const label = readiness.phase === 'ready_updated'
+                      ? t('gp.readinessUpdated')
+                      : readiness.phase === 'collecting_updated'
+                        ? t('gp.readinessUpdatedCollecting', { done: readiness.confirmedMembers.length, total: readiness.trackedMembers.length })
+                        : t('gp.readinessCollectingChip', { done: readiness.confirmedMembers.length, total: readiness.trackedMembers.length });
+                    return (
+                      <div className={`shell-settle-readiness-banner${isUpdated ? ' is-updated' : ''}`} data-testid="settle-readiness-banner" role="status">
+                        <span className="shell-settle-readiness-banner-left">
+                          {isUpdated ? <RefreshIcon size={14} /> : <ProgressRingIcon done={readiness.confirmedMembers.length} total={readiness.trackedMembers.length} size={14} />}
+                          <span>{label}</span>
+                        </span>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-xs"
+                          style={{ width: 'auto', flexShrink: 0 }}
+                          onClick={() => setShowReadinessPanel(true)}
+                        >
+                          {t('gp.readinessViewChecklist')}
+                        </button>
+                      </div>
+                    );
+                  })()}
                   {Boolean(adapter?.getExchangeRate) && allTx.length > 0 && settleConvertEnabled && (
                     <div className="card" style={{ padding: '8px 12px', display: 'flex', flexDirection: 'column', gap: 6 }}>
                       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -2635,33 +2724,6 @@ function GroupPage({
                       )}
                     </div>
                   )}
-                  {allTx.length > 0 && actor?.id && (
-                    <div className="card">
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                        <div className="card-title" style={{ marginBottom: 0 }}>{t('gp.yourSettlements')}</div>
-                        {copySummaryBtn}
-                      </div>
-                      {myDebts.length > 0 ? (
-                        myDebts.map(d => renderDebtRow(d, { highlightActor: true }))
-                      ) : (
-                        <div className="inline-icon" style={{ fontSize: '0.86rem', color: 'var(--green)', fontWeight: 500, padding: '6px 0' }}>
-                          <CheckCircleIcon size={14} />
-                          <span>{t('gp.allSettledUpYou')}</span>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                  {otherDebts.length > 0 && (
-                    <div className="card">
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                        <div className="card-title" style={{ marginBottom: 0 }}>
-                          {actor?.id ? t('gp.everyoneElse') : t('gp.whoOwesWhom')}
-                        </div>
-                        {!actor?.id && copySummaryBtn}
-                      </div>
-                      {otherDebts.map(d => renderDebtRow(d))}
-                    </div>
-                  )}
                   {sortedDisputed.length > 0 && (
                     <div className="card" data-testid="disputed-settlements-card" style={{ borderColor: 'rgba(217, 119, 6, 0.45)' }}>
                       <div className="card-title inline-icon" style={{ color: 'var(--amber-text)', gap: 6 }}>
@@ -2695,7 +2757,7 @@ function GroupPage({
                               {atts.length > 0 && (
                                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
                                   {atts.map(a => (
-                                    <span key={a.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: '0.72rem', background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: '999px', padding: '2px 8px' }}>
+                                    <span key={a.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.72rem', background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: '999px', padding: '2px 4px 2px 8px' }}>
                                       <a
                                         href={adapter.getSettlementAttachmentUrl ? adapter.getSettlementAttachmentUrl(a.id) : '#'}
                                         target="_blank"
@@ -2708,12 +2770,12 @@ function GroupPage({
                                       {adapter.deleteSettlementAttachment && (
                                         <button
                                           type="button"
-                                          onClick={() => handleDeleteSettlementProof(a.id)}
+                                          className="btn btn-xs btn-danger-pill"
+                                          style={{ padding: '1px 7px', fontSize: '0.68rem' }}
+                                          onClick={() => handleDeleteSettlementProof(a.id, a.filename)}
                                           title={t('gp.deleteProof')}
-                                          aria-label={t('gp.deleteProof')}
-                                          style={{ border: 'none', background: 'none', color: 'var(--text-muted)', cursor: 'pointer', padding: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
                                         >
-                                          <CloseIcon size={11} />
+                                          {t('common.delete')}
                                         </button>
                                       )}
                                     </span>
@@ -2746,7 +2808,7 @@ function GroupPage({
                                 </button>
                               )}
                               {adapter.cancelSettlement && (
-                                <button className="btn btn-danger-outline btn-xs" style={{ width: 'auto' }} onClick={() => cancelSettlement(s.id)} title="Cancel this record">
+                                <button className="btn btn-xs btn-danger-pill" onClick={() => cancelSettlement(s.id)} title={t('gp.cancelSettlementTitle')}>
                                   {t('common.cancel')}
                                 </button>
                               )}
@@ -2757,7 +2819,7 @@ function GroupPage({
                     </div>
                   )}
                   {sortedPending.length > 0 && (
-                    <div className="card">
+                    <div className="card" data-testid="pending-settlements-card">
                       <div className="card-title inline-icon" style={{ gap: 6 }}>
                         <ClockIcon size={14} />
                         <span>{t('gp.pendingSection')} ({sortedPending.length})</span>
@@ -2789,7 +2851,7 @@ function GroupPage({
                               {atts.length > 0 && (
                                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
                                   {atts.map(a => (
-                                    <span key={a.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: '0.72rem', background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: '999px', padding: '2px 8px' }}>
+                                    <span key={a.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.72rem', background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: '999px', padding: '2px 4px 2px 8px' }}>
                                       <a
                                         href={adapter.getSettlementAttachmentUrl ? adapter.getSettlementAttachmentUrl(a.id) : '#'}
                                         target="_blank"
@@ -2802,12 +2864,12 @@ function GroupPage({
                                       {adapter.deleteSettlementAttachment && (
                                         <button
                                           type="button"
-                                          onClick={() => handleDeleteSettlementProof(a.id)}
+                                          className="btn btn-xs btn-danger-pill"
+                                          style={{ padding: '1px 7px', fontSize: '0.68rem' }}
+                                          onClick={() => handleDeleteSettlementProof(a.id, a.filename)}
                                           title={t('gp.deleteProof')}
-                                          aria-label={t('gp.deleteProof')}
-                                          style={{ border: 'none', background: 'none', color: 'var(--text-muted)', cursor: 'pointer', padding: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
                                         >
-                                          <CloseIcon size={11} />
+                                          {t('common.delete')}
                                         </button>
                                       )}
                                     </span>
@@ -2815,7 +2877,7 @@ function GroupPage({
                                 </div>
                               )}
                             </div>
-                            <div style={{ display: 'flex', gap: 4, flexShrink: 0, alignItems: 'center', flexWrap: 'wrap' }}>
+                            <div style={{ display: 'flex', gap: 6, flexShrink: 0, alignItems: 'center', flexWrap: 'wrap' }}>
                               {adapter.uploadSettlementAttachment && (
                                 <label className="btn btn-secondary btn-xs" style={{ width: 'auto', cursor: 'pointer', margin: 0 }}>
                                   <PaperclipIcon size={12} />
@@ -2835,17 +2897,49 @@ function GroupPage({
                               )}
                               {adapter.confirmSettlement && (
                                 <>
-                                  <button className="btn btn-primary btn-xs" onClick={() => confirmSettlement(s.id)} title={t('gp.confirmBtn')} aria-label={t('gp.confirmBtn')}><CheckIcon size={12} /></button>
-                                  <button className="btn btn-secondary btn-xs" onClick={() => disputeSettlement(s.id)} title={t('gp.disputedBadge')} aria-label={t('gp.disputedBadge')}><CloseIcon size={12} /></button>
+                                  <button type="button" className="btn btn-primary btn-xs" style={{ width: 'auto' }} onClick={() => confirmSettlement(s.id)} title={t('gp.confirmBtn')}>
+                                    <CheckIcon size={12} />
+                                    <span>{t('gp.confirmBtn')}</span>
+                                  </button>
+                                  <button type="button" className="btn btn-secondary btn-xs" style={{ width: 'auto' }} onClick={() => disputeSettlement(s.id)} title={t('gp.disputeBtn')}>
+                                    <span>{t('gp.disputeBtn')}</span>
+                                  </button>
                                 </>
                               )}
                               {adapter.cancelSettlement && (
-                                <button className="btn btn-danger-outline btn-xs" onClick={() => cancelSettlement(s.id)} title="Cancel this record">{t('common.cancel')}</button>
+                                <button type="button" className="btn btn-xs btn-danger-pill" onClick={() => cancelSettlement(s.id)} title={t('gp.cancelSettlementTitle')}>
+                                  {t('common.cancel')}
+                                </button>
                               )}
                             </div>
                           </div>
                         );
                       })}
+                    </div>
+                  )}
+                  {allTx.length > 0 && actor?.id && (
+                    <div className="card" data-testid="your-settlements-card">
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                        <div className="card-title" style={{ marginBottom: 0 }}>{t('gp.yourSettlements')}</div>
+                      </div>
+                      {myDebts.length > 0 ? (
+                        myDebts.map(d => renderDebtRow(d, { highlightActor: true }))
+                      ) : (
+                        <div className="inline-icon" style={{ fontSize: '0.86rem', color: 'var(--green)', fontWeight: 500, padding: '6px 0' }}>
+                          <CheckCircleIcon size={14} />
+                          <span>{t('gp.allSettledUpYou')}</span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  {otherDebts.length > 0 && (
+                    <div className="card" data-testid="everyone-else-card">
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                        <div className="card-title" style={{ marginBottom: 0 }}>
+                          {actor?.id ? t('gp.everyoneElse') : t('gp.whoOwesWhom')}
+                        </div>
+                      </div>
+                      {otherDebts.map(d => renderDebtRow(d))}
                     </div>
                   )}
                 </>
@@ -3117,8 +3211,7 @@ function GroupPage({
                                 </button>
                                 <button
                                   type="button"
-                                  className="btn btn-xs"
-                                  style={{ width: 'auto', background: 'var(--red-dim)', color: 'var(--red)' }}
+                                  className="btn btn-xs btn-danger-pill"
                                   onClick={async () => {
                                     askConfirm(t('gp.deleteSubgroupTitle'), t('gp.deleteSubgroupMsg', { label: sg.label }), async () => {
                                       try {
@@ -3267,8 +3360,7 @@ function GroupPage({
                             {adapter?.removeMember && (!rosterLocked || isAdmin) ? (
                               <button
                                 type="button"
-                                className="btn btn-xs"
-                                style={{ width: 'auto', background: 'var(--red-dim)', color: 'var(--red)' }}
+                                className="btn btn-xs btn-danger-pill"
                                 onClick={() => removeMember(m.id, m.name)}
                               >
                                 {t('gp.removeName', { name: m.name })}
@@ -3304,9 +3396,11 @@ function GroupPage({
               onRefreshInfo={onRefreshInfo}
               onLogExpense={(itemText) => {
                 setQaDesc(itemText);
+                setQaExpanded(true);
                 setQaShowPicker(true);
                 setTab('expenses');
                 setActivitySub('list');
+                requestAnimationFrame(() => qaAmtRef.current?.focus());
               }}
             />
           )}
@@ -3421,9 +3515,16 @@ function GroupPage({
 
               {readiness.hasNewExpenseAlert && (
                 <div className="shell-readiness-alert" role="status">
-                  <div className="shell-readiness-alert-left">
-                    <RefreshIcon size={14} />
-                    <span>{t('gp.readinessUpdatedAlert')}</span>
+                  <div className="shell-readiness-alert-left" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 2 }}>
+                    <span className="inline-icon" style={{ gap: 6 }}>
+                      <RefreshIcon size={14} />
+                      <span>{t('gp.readinessUpdatedAlert')}</span>
+                    </span>
+                    {!readiness.allConfirmed && (
+                      <span style={{ fontSize: '0.72rem', fontWeight: 400, opacity: 0.9 }}>
+                        {t('gp.readinessCollectingUpdatedHint')}
+                      </span>
+                    )}
                   </div>
                   {readiness.allConfirmed && markUpToDateTargetId && (
                     <button
@@ -3662,7 +3763,7 @@ function GroupPage({
 
         return (
         <div className="modal-backdrop" onClick={() => setShowSubgroupModal(false)}>
-          <div className="modal" onClick={e => e.stopPropagation()} style={{ maxWidth: 460 }}>
+          <div className="modal" role="dialog" aria-modal="true" aria-label={editingSubgroup ? t('gp.subgroupModalEdit') : t('gp.subgroupModalNew')} onClick={e => e.stopPropagation()} style={{ maxWidth: 460 }}>
             <div className="modal-header">
               <h2 className="modal-title">{editingSubgroup ? t('gp.subgroupModalEdit') : t('gp.subgroupModalNew')}</h2>
               <button className="modal-close" onClick={() => setShowSubgroupModal(false)} aria-label={t('common.close')}><CloseIcon size={16} /></button>
@@ -3827,12 +3928,13 @@ function GroupPage({
         />
       )}
       {showAccessModal && features.admin && isAdmin && adapter.updateGroupSettings && (
-        <div className="modal-backdrop" onClick={() => setShowAccessModal(false)}>
-          <div className="modal" onClick={e => e.stopPropagation()} style={{ maxWidth: 440 }}>
+        <div className="modal-backdrop" onClick={() => { setShowAccessModal(false); setAccessError(''); }}>
+          <div className="modal" role="dialog" aria-modal="true" aria-label={t('gp.accessModalTitle')} onClick={e => e.stopPropagation()} style={{ maxWidth: 440 }}>
             <div className="modal-header">
               <div className="modal-title">{t('gp.accessModalTitle')}</div>
-              <button type="button" className="btn btn-ghost btn-xs" onClick={() => setShowAccessModal(false)} aria-label={t('common.close')}><CloseIcon size={14} /></button>
+              <button type="button" className="modal-close" onClick={() => { setShowAccessModal(false); setAccessError(''); }} aria-label={t('common.close')}><CloseIcon size={16} /></button>
             </div>
+            {accessError && <div className="error" role="alert" style={{ marginBottom: 12 }}>{accessError}</div>}
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
                 <div>
@@ -3849,8 +3951,9 @@ function GroupPage({
                   onClick={async () => {
                     const next = group?.retention_mode === 'evergreen' ? 'auto_archive' : 'evergreen';
                     setAccessBusy(true);
+                    setAccessError('');
                     try { await adapter.updateGroupSettings({ retention_mode: next }); if (onRefresh) onRefresh(); }
-                    catch (err) { setError(err.message); }
+                    catch (err) { setAccessError(err.message); }
                     finally { setAccessBusy(false); }
                   }}
                 >
@@ -3873,8 +3976,9 @@ function GroupPage({
                   onClick={async () => {
                     const next = group?.default_lang === 'zh' ? 'en' : 'zh';
                     setAccessBusy(true);
+                    setAccessError('');
                     try { await adapter.updateGroupSettings({ default_lang: next }); if (onRefresh) onRefresh(); }
-                    catch (err) { setError(err.message); }
+                    catch (err) { setAccessError(err.message); }
                     finally { setAccessBusy(false); }
                   }}
                 >
@@ -3896,9 +4000,10 @@ function GroupPage({
                   disabled={accessBusy}
                   onClick={async () => {
                     setAccessBusy(true);
+                    setAccessError('');
                     const next = currencyMode === 'variable' ? 'fixed' : 'variable';
                     try { await adapter.updateGroupSettings({ currency_mode: next }); if (onRefresh) onRefresh(); }
-                    catch (err) { setError(err.message); }
+                    catch (err) { setAccessError(err.message); }
                     finally { setAccessBusy(false); }
                   }}
                 >
@@ -3921,8 +4026,9 @@ function GroupPage({
                     if (nextCur === baseCurrency) return;
                     const applyChange = async () => {
                       setAccessBusy(true);
+                      setAccessError('');
                       try { await adapter.updateGroupSettings({ base_currency: nextCur }); if (onRefresh) onRefresh(); }
-                      catch (err) { setError(err.message); }
+                      catch (err) { setAccessError(err.message); }
                       finally { setAccessBusy(false); }
                     };
                     if ((expenses || []).length > 0 || (settlements || []).length > 0) {
@@ -3961,11 +4067,12 @@ function GroupPage({
                   disabled={accessBusy}
                   onClick={async () => {
                     setAccessBusy(true);
+                    setAccessError('');
                     try {
                       if (group?.is_archived) await adapter.reopenGroup();
                       else await adapter.archiveGroup();
                       if (onRefresh) onRefresh();
-                    } catch (err) { setError(err.message); }
+                    } catch (err) { setAccessError(err.message); }
                     finally { setAccessBusy(false); }
                   }}
                 >
@@ -3988,8 +4095,9 @@ function GroupPage({
                     disabled={accessBusy}
                     onClick={async () => {
                       setAccessBusy(true);
+                      setAccessError('');
                       try { await adapter.updateGroupSettings({ invite_enabled: !group?.invite_enabled }); if (onRefresh) onRefresh(); }
-                      catch (err) { setError(err.message); }
+                      catch (err) { setAccessError(err.message); }
                       finally { setAccessBusy(false); }
                     }}
                   >
@@ -4003,8 +4111,9 @@ function GroupPage({
                       disabled={accessBusy}
                       onClick={async () => {
                         setAccessBusy(true);
+                        setAccessError('');
                         try { await adapter.rotateInvite(); if (onRefresh) onRefresh(); }
-                        catch (err) { setError(err.message); }
+                        catch (err) { setAccessError(err.message); }
                         finally { setAccessBusy(false); }
                       }}
                     >
@@ -4028,8 +4137,9 @@ function GroupPage({
                   disabled={accessBusy}
                   onClick={async () => {
                     setAccessBusy(true);
+                    setAccessError('');
                     try { await adapter.updateGroupSettings({ roster_locked: !group?.roster_locked }); if (onRefresh) onRefresh(); }
-                    catch (err) { setError(err.message); }
+                    catch (err) { setAccessError(err.message); }
                     finally { setAccessBusy(false); }
                   }}
                 >
@@ -4047,8 +4157,8 @@ function GroupPage({
                   </div>
                   <button
                     type="button"
-                    className="btn btn-xs"
-                    style={{ width: 'auto', background: 'var(--red-dim)', color: 'var(--red)', borderRadius: '999px', padding: '6px 12px', fontWeight: 600 }}
+                    className="btn btn-xs btn-danger-pill"
+                    style={{ padding: '6px 12px' }}
                     disabled={accessBusy}
                     onClick={() => {
                       askConfirm(
@@ -4056,8 +4166,9 @@ function GroupPage({
                         t('admin.revokeConfirmMsg', { name: group?.name }),
                         async () => {
                           setAccessBusy(true);
+                          setAccessError('');
                           try { await adapter.revokeGroupAccess(); if (onRefresh) onRefresh(); }
-                          catch (err) { setError(err.message); }
+                          catch (err) { setAccessError(err.message); }
                           finally { setAccessBusy(false); }
                         },
                         t('admin.revokeConfirmBtn')
