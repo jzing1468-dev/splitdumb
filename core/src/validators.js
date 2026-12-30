@@ -16,7 +16,7 @@ export function validateMemberName(name) {
 
 export function validateExpense(data) {
   if (!data.description || data.description.trim().length === 0) return 'Description is required';
-  if (!data.amount || data.amount <= 0) return 'Amount must be greater than $0';
+  if (!data.amount || data.amount <= 0) return 'Amount must be greater than 0';
   if (!data.payer_id) return 'Payer is required';
   if (!data.split_type) return 'Split type is required';
   return null;
@@ -25,7 +25,7 @@ export function validateExpense(data) {
 export function validateSettlement(fromId, toId, amount) {
   if (!fromId || !toId) return 'Both parties are required';
   if (fromId === toId) return 'Cannot settle with yourself';
-  if (!amount || amount <= 0) return 'Amount must be greater than $0';
+  if (!amount || amount <= 0) return 'Amount must be greater than 0';
   return null;
 }
 
@@ -79,7 +79,7 @@ export function validateNotePatch(data) {
 // Shared typed checks. Datetime fields are LOCAL wall-clock text as typed by
 // users ('YYYY-MM-DD' or 'YYYY-MM-DD[ T]HH:MM[:SS]') — never converted to UTC.
 
-const URL_RE = /^https?:\/\//;
+const URL_RE = /^https?:\/\//i;
 const LOCAL_DATETIME_RE = /^\d{4}-\d{2}-\d{2}([ T]\d{2}:\d{2}(:\d{2})?)?$/;
 
 export const LIST_KINDS = ['bring', 'buy', 'checkout'];
@@ -103,6 +103,9 @@ function checkUrlField(d, key, label) {
   if (d[key] === undefined || d[key] === null) return null;
   if (typeof d[key] !== 'string' || !URL_RE.test(d[key].trim())) {
     return `${label} must be an http(s) URL or null`;
+  }
+  if (d[key].trim().length > 500) {
+    return `${label} must be at most 500 characters`;
   }
   return null;
 }

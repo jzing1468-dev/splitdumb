@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useI18n } from './i18n';
 import { CloseIcon } from './Icons';
 
@@ -18,6 +18,14 @@ function ProfileEdit({ member, adapter, onClose, onSaved }) {
   const [zelleHandle, setZelleHandle] = useState(member.zelle_handle || '');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key === 'Escape' && !saving) onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose, saving]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -52,18 +60,12 @@ function ProfileEdit({ member, adapter, onClose, onSaved }) {
     return `venmo.com/${v}`;
   };
 
-  const venmoUsername = (link) => {
-    const normalized = normalizeVenmo(link);
-    const match = normalized.match(/venmo\.com\/(.+)/);
-    return match ? match[1] : '';
-  };
-
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={e => e.stopPropagation()}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label={t('profile.title')} onClick={e => e.stopPropagation()}>
         <div className="modal-header">
           <h2 className="modal-title">{t('profile.title')}</h2>
-          <button className="modal-close" onClick={onClose} aria-label={t('common.close')}><CloseIcon size={16} /></button>
+          <button type="button" className="modal-close" onClick={onClose} aria-label={t('common.close')}><CloseIcon size={16} /></button>
         </div>
 
         {error && <div className="error" style={{ margin: '0 0 14px' }}>{error}</div>}
@@ -97,12 +99,17 @@ function ProfileEdit({ member, adapter, onClose, onSaved }) {
               <span style={{ color: 'var(--text-muted)', fontWeight: 400, marginLeft: 4 }}>{t('profile.optional')}</span>
             </label>
             <input className="form-input" placeholder={t('profile.zellePh')}
-              value={zelleHandle} onChange={e => setZelleHandle(e.target.value)} />
+              value={zelleHandle} onChange={e => setZelleHandle(e.target.value)} maxLength={100} />
           </div>
 
-          <button className="btn btn-primary" type="submit" disabled={saving}>
-            {saving ? t('common.saving') : t('profile.save')}
-          </button>
+          <div style={{ display: 'flex', gap: 10 }}>
+            <button className="btn btn-secondary" type="button" onClick={onClose} style={{ flex: '0 0 auto', width: 'auto' }}>
+              {t('common.cancel')}
+            </button>
+            <button className="btn btn-primary" type="submit" disabled={saving} style={{ flex: 1 }}>
+              {saving ? t('common.saving') : t('profile.save')}
+            </button>
+          </div>
         </form>
       </div>
     </div>

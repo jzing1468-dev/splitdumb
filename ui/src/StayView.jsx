@@ -61,7 +61,7 @@ const nullifyEmpties = (form) => {
 };
 
 function StayView({ info, adapter, onInfoPatch, onRefreshInfo, askConfirm }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const stay = info?.stay ?? null;
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState(null);
@@ -110,7 +110,7 @@ function StayView({ info, adapter, onInfoPatch, onRefreshInfo, askConfirm }) {
       if (err?.status === 409 && err.body?.stay) {
         setConflict(err.body.stay);
       } else {
-        setError(err?.message || 'Save failed');
+        setError(err?.message || t('common.saveFailed'));
       }
     } finally {
       savingRef.current = false;
@@ -140,7 +140,7 @@ function StayView({ info, adapter, onInfoPatch, onRefreshInfo, askConfirm }) {
         exitEdit();
         onRefreshInfo?.();
       } catch (err) {
-        setError(err?.message || 'Delete failed');
+        setError(err?.message || t('common.deleteFailed'));
       }
     },
     t('trip.stayClearBtn'),
@@ -281,11 +281,11 @@ function StayView({ info, adapter, onInfoPatch, onRefreshInfo, askConfirm }) {
           <div className="ns-form-grid ns-stay-times">
             <div className="ns-stay-time">
               <span className="ns-stay-label">{t('trip.checkIn')}</span>
-              <span className="ns-stay-value">{fmtWallDateTime(stay.checkin_at) || '—'}</span>
+              <span className="ns-stay-value">{fmtWallDateTime(stay.checkin_at, lang) || '—'}</span>
             </div>
             <div className="ns-stay-time">
               <span className="ns-stay-label">{t('trip.checkOut')}</span>
-              <span className="ns-stay-value">{fmtWallDateTime(stay.checkout_at) || '—'}</span>
+              <span className="ns-stay-value">{fmtWallDateTime(stay.checkout_at, lang) || '—'}</span>
             </div>
           </div>
         )}
@@ -314,7 +314,7 @@ function StayView({ info, adapter, onInfoPatch, onRefreshInfo, askConfirm }) {
           </div>
         )}
         <div className="ns-stay-meta">
-          {t('trip.updatedAt', { date: fmtNoteDate(stay.updated_at || stay.created_at) })}
+          {t('trip.updatedAt', { date: fmtNoteDate(stay.updated_at || stay.created_at, lang) })}
         </div>
         <div className="ns-sticky-actions">
           <span className="ns-flex" />

@@ -24,10 +24,10 @@ export function parseNoteDate(ts) {
 }
 
 /** Human display date ('Nov 14, 2026'); '' when missing, 'Unknown date' when invalid. */
-export function fmtNoteDate(ts) {
+export function fmtNoteDate(ts, lang = 'en') {
   const d = parseNoteDate(ts);
-  if (!d) return ts ? 'Unknown date' : '';
-  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  if (!d) return ts ? (lang === 'zh' ? '未知日期' : 'Unknown date') : '';
+  return d.toLocaleDateString(lang === 'zh' ? 'zh-CN' : 'en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
 /*
@@ -43,7 +43,7 @@ const WALL_DATETIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
  * Date-only values show the calendar day; invalid values show '—'.
  * Missing (null/'') returns '' so callers can omit empty rows.
  */
-export function fmtWallDateTime(v) {
+export function fmtWallDateTime(v, lang = 'en') {
   if (v == null || v === '') return '';
   const str = String(v);
   let d;
@@ -51,8 +51,9 @@ export function fmtWallDateTime(v) {
   else if (DATE_ONLY_RE.test(str)) d = new Date(str + 'T12:00:00');
   else d = new Date(str);
   if (Number.isNaN(d.getTime())) return '—';
-  const day = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-  const time = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  const locale = lang === 'zh' ? 'zh-CN' : 'en-US';
+  const day = d.toLocaleDateString(locale, { month: 'short', day: 'numeric' });
+  const time = d.toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' });
   return DATE_ONLY_RE.test(str) ? day : `${day}, ${time}`;
 }
 

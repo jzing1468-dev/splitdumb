@@ -29,6 +29,7 @@ function GroupView({ doc, groupId, self, connected, peerCount, onLeave, onSwitch
     payer_id: e.payerId || e.payer_id,
     payer_name: memberList.find(m => m.id === (e.payerId || e.payer_id))?.name || 'Unknown',
     split_type: e.splitType || e.split_type || 'equal',
+    itemized_data: e.itemizedData || e.itemized_data || null,
   }));
 
   // Normalize settlements
@@ -69,6 +70,9 @@ function GroupView({ doc, groupId, self, connected, peerCount, onLeave, onSwitch
           Object.entries(data.percentages || {}).filter(([id]) => effectiveSplitAmong.includes(id)).map(([id, v]) => [id, parseFloat(v)])
         );
       }
+      if (splitType === 'itemized') {
+        opts.itemizedInput = data.itemized;
+      }
       if (splitType === 'nights') {
         opts.nightsInput = data.nights || {};
         opts.nightsMode = data.nights_mode;
@@ -78,6 +82,7 @@ function GroupView({ doc, groupId, self, connected, peerCount, onLeave, onSwitch
       }
 
       const result = calculateSplits(splitType, numAmount, effectiveSplitAmong, opts);
+      if (result.error) throw new Error(result.error);
       const splits = Object.entries(result.shares).map(([memberId, share]) => ({ memberId, share }));
 
       const expenseData = {
@@ -90,6 +95,7 @@ function GroupView({ doc, groupId, self, connected, peerCount, onLeave, onSwitch
         date: data.date,
         category: data.category || null,
         notes: data.notes || null,
+        itemizedData: splitType === 'itemized' ? data.itemized : null,
         sharesData: splitType === 'shares' ? Object.fromEntries(
           Object.entries(data.shares || {}).filter(([id]) => effectiveSplitAmong.includes(id))
         ) : null,
@@ -126,6 +132,9 @@ function GroupView({ doc, groupId, self, connected, peerCount, onLeave, onSwitch
           Object.entries(data.percentages || {}).filter(([id]) => effectiveSplitAmong.includes(id)).map(([id, v]) => [id, parseFloat(v)])
         );
       }
+      if (splitType === 'itemized') {
+        opts.itemizedInput = data.itemized;
+      }
       if (splitType === 'nights') {
         opts.nightsInput = data.nights || {};
         opts.nightsMode = data.nights_mode;
@@ -135,6 +144,7 @@ function GroupView({ doc, groupId, self, connected, peerCount, onLeave, onSwitch
       }
 
       const result = calculateSplits(splitType, numAmount, effectiveSplitAmong, opts);
+      if (result.error) throw new Error(result.error);
       const splits = Object.entries(result.shares).map(([memberId, share]) => ({ memberId, share }));
 
       const updates = {
@@ -147,6 +157,7 @@ function GroupView({ doc, groupId, self, connected, peerCount, onLeave, onSwitch
         date: data.date,
         category: data.category || null,
         notes: data.notes || null,
+        itemizedData: splitType === 'itemized' ? data.itemized : null,
         sharesData: splitType === 'shares' ? Object.fromEntries(
           Object.entries(data.shares || {}).filter(([id]) => effectiveSplitAmong.includes(id))
         ) : null,

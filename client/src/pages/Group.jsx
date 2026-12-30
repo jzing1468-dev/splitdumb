@@ -58,7 +58,7 @@ function Group() {
       setInfo(data);
       setInfoError('');
     } catch (err) {
-      if (requestId === requests.info) setInfoError(err.message || 'Failed to load group info');
+      if (requestId === requests.info) setInfoError(err.message || t('common.loadFailed'));
     } finally {
       if (requestId === requests.info) setInfoLoading(false);
     }
@@ -119,14 +119,9 @@ function Group() {
   useEffect(() => {
     if (group) {
       const saved = JSON.parse(localStorage.getItem('splitdumb_groups') || '[]');
-      const entry = saved.find(g => g.code === group.code);
-      if (!entry) {
-        saved.push({ code: group.code, name: group.name });
-        localStorage.setItem('splitdumb_groups', JSON.stringify(saved));
-      } else if (entry.name !== group.name) {
-        // Keep the recent-groups label in sync after a rename
-        entry.name = group.name;
-        localStorage.setItem('splitdumb_groups', JSON.stringify(saved));
+      const next = [{ code: group.code, name: group.name }, ...saved.filter(g => g.code !== group.code)].slice(0, 20);
+      if (JSON.stringify(saved) !== JSON.stringify(next)) {
+        localStorage.setItem('splitdumb_groups', JSON.stringify(next));
       }
     }
   }, [group]);
@@ -242,6 +237,7 @@ function Group() {
     base_currency: group.base_currency || 'USD',
     currency_mode: group.currency_mode === 'variable' ? 'variable' : 'fixed',
     is_archived: !!group.is_archived,
+    can_delete: group.can_delete !== false,
     expires_at: group.expires_at || null,
     expenses_updated_at: group.expenses_updated_at || null,
     invite_token: group.invite_token || null,

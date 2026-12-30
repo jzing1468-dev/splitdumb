@@ -311,7 +311,8 @@ export const api = {
       credentials: 'include',
       body: formData,
     });
-    const data = await res.json();
+    let data = {};
+    try { data = await res.json(); } catch { data = {}; }
     if (!res.ok) throw new Error(data.error || 'Upload failed');
     return data;
   },
@@ -331,7 +332,8 @@ export const api = {
       credentials: 'include',
       body: formData,
     });
-    const data = await res.json();
+    let data = {};
+    try { data = await res.json(); } catch { data = {}; }
     if (!res.ok) throw new Error(data.error || 'Upload failed');
     return data;
   },

@@ -504,7 +504,7 @@ await test('Quick Add "Itemized / More..." flows description, amount, and select
 
   const modal = host.querySelector('.modal');
   assert(modal, 'Expected AddExpense modal to open');
-  const descInput = modal.querySelector('input[placeholder*="Dinner"], input[maxlength="100"]');
+  const descInput = modal.querySelector('input[placeholder*="Dinner"], input[maxlength="200"]');
   assert(descInput && descInput.value === 'Sushi', `Expected modal description 'Sushi', got '${descInput?.value}'`);
   const amtInput = modal.querySelector('#expense-amount-input');
   assert(amtInput && amtInput.value === '84.50', `Expected modal amount '84.50', got '${amtInput?.value}'`);
@@ -525,7 +525,7 @@ await test('Quick Add "Itemized / More..." flows description, amount, and select
   await act(async () => { dockPlus.click(); });
   const blankModal = host.querySelector('.modal');
   assert(blankModal, 'Expected blank AddExpense modal from dock +');
-  const blankDesc = blankModal.querySelector('input[maxlength="100"]');
+  const blankDesc = blankModal.querySelector('input[maxlength="200"]');
   const blankAmt = blankModal.querySelector('#expense-amount-input');
   assert(blankDesc?.value === '', `Expected blank modal description, got '${blankDesc?.value}'`);
   assert(blankAmt?.value === '', `Expected blank modal amount, got '${blankAmt?.value}'`);

@@ -62,7 +62,7 @@ await test('first stay uses a valid create payload', async () => {
   assert(shown('.ns-stay-title')[0]?.textContent === 'Cabin', 'Stay did not save');
 });
 await test('first travel plan uses a valid create payload', async () => {
-  await setup(); await click('Arrivals'); await click('＋ Add'); await input('#ns-plan-arrival-place', 'Airport'); await click('Save plan');
+  await setup(); await click('Arrivals'); await click('+ Add'); await input('#ns-plan-arrival-place', 'Airport'); await click('Save plan');
   assert(calls.length === 1 && !Object.hasOwn(calls[0], 'expected_revision'), 'Create must omit expected_revision');
   assert(!shown('#ns-plan-arrival-place').length, 'Plan did not leave editor');
 });
@@ -81,7 +81,7 @@ await test('travel 409 loads latest and saves its revision', async () => {
 });
 await test('section switches retain stay, travel and list drafts', async () => {
   await setup(); await click('+ Add stay'); await input('#ns-stay-title', 'Unsaved cabin');
-  await click('Arrivals'); await click('＋ Add'); await input('#ns-plan-arrival-place', 'Unsaved airport');
+  await click('Arrivals'); await click('+ Add'); await input('#ns-plan-arrival-place', 'Unsaved airport');
   await click('Lists'); await click('+ New list'); await input('#ns-new-list-title', 'Unsaved groceries');
   await click('Stay'); assert(document.querySelector('#ns-stay-title')?.value === 'Unsaved cabin', 'Stay draft lost');
   await click('Arrivals'); assert(document.querySelector('#ns-plan-arrival-place')?.value === 'Unsaved airport', 'Travel draft lost');
@@ -91,7 +91,7 @@ await test('form maxlength matches server limits', async () => {
   await setup(); await click('+ Add stay');
   assert(document.querySelector('#ns-stay-instructions').maxLength === 2000, 'Stay instructions limit');
   assert(document.querySelector('#ns-stay-contact-name').maxLength === 60, 'Stay contact limit');
-  await click('Arrivals'); await click('＋ Add');
+  await click('Arrivals'); await click('+ Add');
   assert(document.querySelector('#ns-plan-arrival-place').maxLength === 120, 'Travel place limit');
   assert(document.querySelector('#ns-plan-arrival-detail').maxLength === 200, 'Travel detail limit');
   assert(document.querySelector('#ns-plan-notes').maxLength === 500, 'Travel notes limit');
@@ -147,7 +147,7 @@ await test('item addition locks its input, blocks duplicate requests, and accept
   let resolve;
   props.adapter.addItem = (id, payload) => { calls.push(payload); return new Promise(r => { resolve = r; }); };
   await click('Lists'); await input('.ns-item-add input', 'Milk');
-  const add = button('＋ Add'); sync(() => { add.click(); add.click(); }); await tick();
+  const add = button('+ Add'); sync(() => { add.click(); add.click(); }); await tick();
   const count = calls.length, locked = document.querySelector('.ns-item-add input').matches(':disabled');
   resolve({ id: 'item', list_id: 'list', text: 'Milk', revision: 1 }); await tick();
   assert(count === 1 && locked, `Item calls: ${count}; input locked: ${locked}`);
@@ -170,7 +170,7 @@ for (const kind of ['stay', 'travel']) {
     const selector = kind === 'stay' ? '#ns-stay-title' : '#ns-plan-arrival-place';
     const label = kind === 'stay' ? 'Save stay' : 'Save plan';
     if (kind === 'stay') { props.adapter.saveStay = operation; await click('+ Add stay'); }
-    else { props.adapter.saveTravelPlan = (id, payload) => operation(payload); await click('Arrivals'); await click('＋ Add'); }
+    else { props.adapter.saveTravelPlan = (id, payload) => operation(payload); await click('Arrivals'); await click('+ Add'); }
     await input(selector, 'Retain me');
     const save = button(label); sync(() => { save.click(); save.click(); }); await tick();
     const locked = document.querySelector(selector).matches(':disabled');

@@ -112,8 +112,8 @@ function Home() {
                   value={currencyMode}
                   onChange={e => setCurrencyMode(e.target.value)}
                 >
-                  <option value="fixed">{t('admin.currencyModeFixed')}</option>
-                  <option value="variable">{t('admin.currencyModeVariable')}</option>
+                  <option value="fixed">{t('home.currencyModeFixed')}</option>
+                  <option value="variable">{t('home.currencyModeVariable')}</option>
                 </select>
               </div>
               <div className="form-group">

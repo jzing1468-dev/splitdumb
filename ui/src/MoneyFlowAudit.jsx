@@ -730,7 +730,7 @@ export default function MoneyFlowAudit({
                         <div className="mfa-audit-sub">
                           {s.created_at ? String(s.created_at).slice(0, 10) : ''}
                           {' '}
-                          <span className={`mfa-badge mfa-badge-${s.status}`}>{s.status}</span>
+                          <span className={`mfa-badge mfa-badge-${s.status}`}>{s.status === 'pending' ? t('gp.settleStatusPending') : s.status === 'confirmed' ? t('gp.settleStatusConfirmed') : s.status === 'disputed' ? t('gp.settleStatusDisputed') : s.status}</span>
                           {s.note ? ` · ${s.note}` : ''}
                         </div>
                       </div>
@@ -750,7 +750,7 @@ export default function MoneyFlowAudit({
                     <div key={e.id || idx} className="mfa-audit-row">
                       <div className="mfa-audit-main">
                         <div className="mfa-audit-title">{e.description || t('gp.untitledExpense')}</div>
-                        <div className="mfa-audit-sub">{e.date || ''}{e.category ? ` · ${e.category}` : ''}</div>
+                        <div className="mfa-audit-sub">{e.date || ''}{e.category ? ` · ${t(`cat.${e.category}`) !== `cat.${e.category}` ? t(`cat.${e.category}`) : e.category}` : ''}</div>
                       </div>
                       <div className="mfa-audit-amt balance-positive">+{fmt(e.paidAmount)}</div>
                     </div>
@@ -798,7 +798,14 @@ export default function MoneyFlowAudit({
                 <span style={{ fontWeight: 700, fontSize: '0.92rem' }}>
                   {fromM?.name} → {toM?.name} · {fmt(selectedEdge.amount)}
                 </span>
-                <span className={`mfa-badge mfa-badge-${selectedEdge.kind}`}>{selectedEdge.kind}</span>
+                <span className={`mfa-badge mfa-badge-${selectedEdge.kind}`}>{
+                  selectedEdge.kind === 'pending' ? t('gp.settleStatusPending')
+                    : selectedEdge.kind === 'confirmed' ? t('gp.settleStatusConfirmed')
+                      : selectedEdge.kind === 'disputed' ? t('gp.settleStatusDisputed')
+                        : selectedEdge.kind === 'owed' ? t('gp.flowEdgeOwed')
+                          : selectedEdge.kind === 'planned' ? t('gp.flowEdgePlanned')
+                            : selectedEdge.kind
+                }</span>
               </div>
               <button type="button" className="btn btn-secondary btn-xs" style={{ width: 'auto' }} onClick={() => setSelectedEdgeIdx(null)}>
                 {t('common.close')}

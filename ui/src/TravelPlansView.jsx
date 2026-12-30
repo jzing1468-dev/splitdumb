@@ -136,7 +136,7 @@ function PlanForm({ form, setForm, members, saving, error, conflict, onSave, onL
 }
 
 function TravelPlansView({ info, members = [], adapter, onInfoPatch, onRefreshInfo, askConfirm }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const plans = info?.travel_plans || [];
   const [editingId, setEditingId] = useState(null); // member id being edited
   const [form, setForm] = useState(null);
@@ -193,7 +193,7 @@ function TravelPlansView({ info, members = [], adapter, onInfoPatch, onRefreshIn
       if (err?.status === 409 && err.body?.travel_plan) {
         setConflict(err.body.travel_plan);
       } else {
-        setError(err?.message || 'Save failed');
+        setError(err?.message || t('common.saveFailed'));
       }
     } finally {
       savingRef.current = false;
@@ -232,7 +232,7 @@ function TravelPlansView({ info, members = [], adapter, onInfoPatch, onRefreshIn
           exitEdit();
           onRefreshInfo?.();
         } catch (err) {
-          setError(err?.message || 'Delete failed');
+          setError(err?.message || t('common.deleteFailed'));
         }
       },
       t('trip.arrivalsDeleteBtn'),
@@ -281,20 +281,25 @@ function TravelPlansView({ info, members = [], adapter, onInfoPatch, onRefreshIn
                 <span className="member-dot" style={{ background: color }} aria-hidden="true" />
                 <div className="ns-travel-main">
                   <div className="ns-travel-name">{name}</div>
-                  {p.arrival_at && (
+                  {(p.arrival_at || p.arrival_place || p.arrival_detail) && (
                     <div className="ns-travel-line">
-                      <span className="ns-travel-k">{t('trip.arrivalsArrives')}</span> {fmtWallDateTime(p.arrival_at)}
-                      {p.arrival_place && <span> · {p.arrival_place}</span>}
+                      <span className="ns-travel-k">{t('trip.arrivalsArrives')}</span>
+                      {p.arrival_at ? ` ${fmtWallDateTime(p.arrival_at, lang)}` : ''}
+                      {p.arrival_place && <span>{p.arrival_at ? ' · ' : ' '}{p.arrival_place}</span>}
                       {p.arrival_detail && <span className="ns-travel-dim"> ({p.arrival_detail})</span>}
                     </div>
                   )}
-                  {p.departure_at && (
+                  {(p.departure_at || p.departure_place) && (
                     <div className="ns-travel-line">
-                      <span className="ns-travel-k">{t('trip.arrivalsDeparts')}</span> {fmtWallDateTime(p.departure_at)}
-                      {p.departure_place && <span> · {p.departure_place}</span>}
+                      <span className="ns-travel-k">{t('trip.arrivalsDeparts')}</span>
+                      {p.departure_at ? ` ${fmtWallDateTime(p.departure_at, lang)}` : ''}
+                      {p.departure_place && <span>{p.departure_at ? ' · ' : ' '}{p.departure_place}</span>}
                     </div>
                   )}
-                  {!p.arrival_at && !p.departure_at && (
+                  {p.notes && p.notes.trim() && (
+                    <div className="ns-travel-line ns-travel-notes" style={{ whiteSpace: 'pre-wrap' }}>{p.notes}</div>
+                  )}
+                  {!p.arrival_at && !p.arrival_place && !p.arrival_detail && !p.departure_at && !p.departure_place && !(p.notes && p.notes.trim()) && (
                     <div className="ns-travel-line ns-travel-dim">{t('trip.arrivalsNoTimes')}</div>
                   )}
                   {p.pickup_requested && (
@@ -302,7 +307,7 @@ function TravelPlansView({ info, members = [], adapter, onInfoPatch, onRefreshIn
                   )}
                   <div className="ns-travel-meta">
                     {p.status ? <StatusBadge status={p.status} t={t} /> : null}
-                    {p.updated_at && <span>{t('trip.updatedAt', { date: fmtNoteDate(p.updated_at) })}</span>}
+                    {p.updated_at && <span>{t('trip.updatedAt', { date: fmtNoteDate(p.updated_at, lang) })}</span>}
                   </div>
                 </div>
                 <button type="button" className="btn btn-ghost btn-xs" onClick={() => startEdit(p.member_id)}><PencilIcon size={12} /><span>{t('common.edit')}</span></button>

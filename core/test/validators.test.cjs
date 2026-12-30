@@ -33,7 +33,7 @@ test('validateMemberName', () => {
 test('validateExpense', () => {
   assert.equal(validators.validateExpense({ description: 'Dinner', amount: 20, payer_id: 'p1', split_type: 'equal' }), null);
   assert.equal(validators.validateExpense({ description: '', amount: 20, payer_id: 'p1', split_type: 'equal' }), 'Description is required');
-  assert.equal(validators.validateExpense({ description: 'Dinner', amount: 0, payer_id: 'p1', split_type: 'equal' }), 'Amount must be greater than $0');
+  assert.equal(validators.validateExpense({ description: 'Dinner', amount: 0, payer_id: 'p1', split_type: 'equal' }), 'Amount must be greater than 0');
   assert.equal(validators.validateExpense({ description: 'Dinner', amount: 20, split_type: 'equal' }), 'Payer is required');
   assert.equal(validators.validateExpense({ description: 'Dinner', amount: 20, payer_id: 'p1' }), 'Split type is required');
 });
@@ -42,7 +42,7 @@ test('validateSettlement', () => {
   assert.equal(validators.validateSettlement('a', 'b', 10), null);
   assert.equal(validators.validateSettlement(null, 'b', 10), 'Both parties are required');
   assert.equal(validators.validateSettlement('a', 'a', 10), 'Cannot settle with yourself');
-  assert.equal(validators.validateSettlement('a', 'b', 0), 'Amount must be greater than $0');
+  assert.equal(validators.validateSettlement('a', 'b', 0), 'Amount must be greater than 0');
 });
 
 test('validateNote accepts valid creates', () => {

@@ -38,7 +38,31 @@ function scalePayerAmounts(rawPayers, factor, targetTotal) {
   return scaled;
 }
 
-function parsePayersForExpense(expense, baseCurrency) {
+function scaleAmountStr(raw, factor) {
+  if (raw === '' || raw == null) return '';
+  if (!Number.isFinite(factor) || factor === 1) return String(raw);
+  const n = parseAmountExpression(raw);
+  if (!Number.isFinite(n) || n <= 0) return String(raw);
+  return String(Math.round(n * factor * 100) / 100);
+}
+
+function allocateRemainders(result, targetTotal) {
+  const keys = Object.keys(result);
+  if (keys.length === 0) return result;
+  const sum = keys.reduce((s, k) => s + result[k], 0);
+  const remCents = Math.round((targetTotal - sum) * 100);
+  if (remCents !== 0) {
+    const sorted = keys.slice().sort((a, b) => result[b] - result[a]);
+    const dir = remCents > 0 ? 0.01 : -0.01;
+    for (let i = 0; i < Math.abs(remCents); i++) {
+      const k = sorted[i % sorted.length];
+      result[k] = Math.round((result[k] + dir) * 100) / 100;
+    }
+  }
+  return result;
+}
+
+function parsePayersForExpense(expense, baseCurrency, keepForeign = true) {
   let raw = [];
   if (expense && expense.payers_data) {
     try { raw = JSON.parse(expense.payers_data); } catch { raw = []; }
@@ -46,7 +70,7 @@ function parsePayersForExpense(expense, baseCurrency) {
     raw = Array.isArray(expense.payersData) ? expense.payersData : [];
   }
   if (!Array.isArray(raw) || raw.length === 0) return [];
-  const isForeign = Boolean(expense?.currency && expense.currency !== baseCurrency && Number(expense.exchange_rate) > 0);
+  const isForeign = Boolean(keepForeign && expense?.currency && expense.currency !== baseCurrency && Number(expense.exchange_rate) > 0);
   if (isForeign) {
     return scalePayerAmounts(raw, 1 / Number(expense.exchange_rate), Number(expense.original_amount));
   }
@@ -123,6 +147,9 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
   const { t, lang } = useI18n();
   const isEditing = !!expense && !isDuplicate;
   const allowCurrencySwitch = currencyMode === 'variable' || (!isDuplicate && Boolean(expense?.currency && expense.currency !== baseCurrency));
+  const dupScale = (isDuplicate && !allowCurrencySwitch && expense?.currency && expense.currency !== baseCurrency && Number(expense.exchange_rate) > 0)
+    ? Number(expense.exchange_rate)
+    : 1;
   const [description, setDescription] = useState(expense?.description || initialDraft?.description || '');
   const [currency, setCurrency] = useState(() => (allowCurrencySwitch && expense?.currency ? expense.currency : baseCurrency));
   const [exchangeRate, setExchangeRate] = useState(() => (allowCurrencySwitch && expense?.exchange_rate != null ? String(expense.exchange_rate) : ''));
@@ -188,17 +215,17 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
   });
   const [itemizedItems, setItemizedItems] = useState(() => {
     const parsed = parseItemizedData(expense);
-    if (parsed?.items) return Object.fromEntries(Object.entries(parsed.items).map(([k, v]) => [k, String(v)]));
+    if (parsed?.items) return Object.fromEntries(Object.entries(parsed.items).map(([k, v]) => [k, scaleAmountStr(v, dupScale)]));
     return {};
   });
-  const [taxAmount, setTaxAmount] = useState(() => getInitialItemizedCharge(expense, 'tax_mode', 'tax_amount', 'tax_rate'));
-  const [tipAmount, setTipAmount] = useState(() => getInitialItemizedCharge(expense, 'tip_mode', 'tip_amount', 'tip_rate'));
+  const [taxAmount, setTaxAmount] = useState(() => scaleAmountStr(getInitialItemizedCharge(expense, 'tax_mode', 'tax_amount', 'tax_rate'), dupScale));
+  const [tipAmount, setTipAmount] = useState(() => scaleAmountStr(getInitialItemizedCharge(expense, 'tip_mode', 'tip_amount', 'tip_rate'), dupScale));
   const [sharedItems, setSharedItems] = useState(() => {
     const parsed = parseItemizedData(expense);
     if (Array.isArray(parsed?.shared_items)) {
       return parsed.shared_items.map(si => ({
         label: si.label || '',
-        amount: si.amount !== undefined ? String(si.amount) : '',
+        amount: si.amount !== undefined ? scaleAmountStr(si.amount, dupScale) : '',
         member_ids: Array.isArray(si.member_ids) ? si.member_ids : [],
       }));
     }
@@ -298,7 +325,7 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
   const [notes, setNotes] = useState(expense?.notes || '');
 
   // Multi-payer state
-  const [payers, setPayers] = useState(() => parsePayersForExpense(expense, baseCurrency));
+  const [payers, setPayers] = useState(() => parsePayersForExpense(expense, baseCurrency, allowCurrencySwitch));
   const rateReqRef = useRef(0);
 
   const [submitAttempted, setSubmitAttempted] = useState(false);
@@ -307,7 +334,16 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
   const [loading, setLoading] = useState(false);
 
   const [pendingFiles, setPendingFiles] = useState([]);
+  const [pendingFileUrls, setPendingFileUrls] = useState([]);
   const [uploadingReceipts, setUploadingReceipts] = useState(false);
+
+  useEffect(() => {
+    const urls = pendingFiles.map(file => (file.type?.startsWith('image/') ? URL.createObjectURL(file) : null));
+    setPendingFileUrls(urls);
+    return () => {
+      urls.forEach(u => { if (u) URL.revokeObjectURL(u); });
+    };
+  }, [pendingFiles]);
 
   // Track which expense ID we've synced to; initialize to current expense ID so mount doesn't clobber initial state
   const [syncedExpenseId, setSyncedExpenseId] = useState(expense?.id || null);
@@ -368,7 +404,21 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
     setSplitType(expense.split_type || expense.splitType || 'equal');
     const payerInSplits = expense.splits?.some(s => (s.member_id || s.memberId) === (expense.payer_id || expense.payerId));
     setIncludePayer(payerInSplits !== false);
-    setSplitAmong(expense.splits?.map(s => s.member_id || s.memberId) || []);
+    if (expense.subgroup_data) {
+      try {
+        const parsedSg = typeof expense.subgroup_data === 'string' ? JSON.parse(expense.subgroup_data) : expense.subgroup_data;
+        setSplitAmong(Array.isArray(parsedSg.raw_members) && parsedSg.raw_members.length > 0
+          ? parsedSg.raw_members
+          : (expense.splits?.map(s => s.member_id || s.memberId) || []));
+        setActiveHeadSubgroupIds(Array.isArray(parsedSg.head_subgroup_ids) ? parsedSg.head_subgroup_ids : []);
+      } catch {
+        setSplitAmong(expense.splits?.map(s => s.member_id || s.memberId) || []);
+        setActiveHeadSubgroupIds([]);
+      }
+    } else {
+      setSplitAmong(expense.splits?.map(s => s.member_id || s.memberId) || []);
+      setActiveHeadSubgroupIds([]);
+    }
 
     const st = expense.split_type || expense.splitType;
     if (st === 'exact') {
@@ -481,14 +531,14 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
     setDate(expense.date || new Date().toISOString().split('T')[0]);
     setCategory(expense.category || '');
     setNotes(expense.notes || '');
-    setPayers(parsePayersForExpense(expense, baseCurrency));
+    setPayers(parsePayersForExpense(expense, baseCurrency, allowCurrencySwitch));
     setPendingFiles([]);
-  }, [expense?.id, members, baseCurrency]);
+  }, [expense?.id, members, baseCurrency, allowCurrencySwitch]);
 
   const effectiveSplitAmong = useMemo(() => {
-    if (!includePayer && payerId) return splitAmong.filter(id => id !== payerId);
+    if (payers.length === 0 && !includePayer && payerId) return splitAmong.filter(id => id !== payerId);
     return splitAmong;
-  }, [splitAmong, includePayer, payerId]);
+  }, [splitAmong, includePayer, payerId, payers.length]);
 
   const toggleMember = (id) => {
     const isAdding = !splitAmong.includes(id);
@@ -597,7 +647,7 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
       effectiveSplitAmong.forEach(id => {
         result[id] = Math.round((parseFloat(sharesInput[id]) / totalShares) * numAmount * 100) / 100;
       });
-      return { preview: result, breakdown: null };
+      return { preview: allocateRemainders(result, numAmount), breakdown: null };
     }
     if (splitType === 'nights' && dayLabels.length > 0) {
       const occupiedDays = dayLabels.filter(day =>
@@ -663,9 +713,13 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
     }
     if (splitType === 'percentage') {
       const result = {};
+      let pctSum = 0;
       effectiveSplitAmong.forEach(id => {
-        result[id] = Math.round(numAmount * (parseFloat(percentages[id]) || 0) / 100 * 100) / 100;
+        const p = parseFloat(percentages[id]) || 0;
+        pctSum += p;
+        result[id] = Math.round(numAmount * p / 100 * 100) / 100;
       });
+      if (Math.abs(pctSum - 100) <= 0.01) allocateRemainders(result, numAmount);
       return { preview: result, breakdown: null };
     }
     if (splitType === 'itemized') {
@@ -1046,7 +1100,7 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
           <div className="form-group">
             <label className="form-label">{t('exp.description')}</label>
             <input className="form-input" placeholder={t('exp.descPlaceholder')} value={description}
-              onChange={e => setDescription(e.target.value)} maxLength={100} autoFocus />
+              onChange={e => setDescription(e.target.value)} maxLength={200} autoFocus />
           </div>
 
           <div className="form-group">
@@ -1219,7 +1273,7 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
                   </div>
                 );
               })}
-              <button type="button" className="btn btn-ghost btn-xs" onClick={() => setPayers(prev => [...prev, { member_id: members?.[0]?.id, amount: '' }])}>
+              <button type="button" className="btn btn-ghost btn-xs" onClick={() => setPayers(prev => [...prev, { member_id: members?.find(m => !prev.some(p => p.member_id === m.id))?.id || members?.[0]?.id, amount: '' }])}>
                 {t('exp.addPayer')}
               </button>
               {payers.length > 0 && (
@@ -1230,10 +1284,12 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
             </div>
           )}
 
-          <div className="form-group" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <input type="checkbox" id="includePayer" checked={includePayer} onChange={e => setIncludePayer(e.target.checked)} />
-            <label htmlFor="includePayer" className="form-label" style={{ margin: 0, cursor: 'pointer' }}>{t('exp.includePayer')}</label>
-          </div>
+          {payers.length === 0 && (
+            <div className="form-group" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <input type="checkbox" id="includePayer" checked={includePayer} onChange={e => setIncludePayer(e.target.checked)} />
+              <label htmlFor="includePayer" className="form-label" style={{ margin: 0, cursor: 'pointer' }}>{t('exp.includePayer')}</label>
+            </div>
+          )}
 
           <div className="form-group">
             <label className="form-label">{t('exp.splitType')}</label>
@@ -1281,7 +1337,7 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
             )}
             <div className="member-chips">
               {members?.map(m => {
-                const excluded = !includePayer && m.id === payerId;
+                const excluded = payers.length === 0 && !includePayer && m.id === payerId;
                 return (
                   <span key={m.id} className={`member-chip ${splitAmong.includes(m.id) ? 'selected' : ''}`}
                     style={{
@@ -1292,7 +1348,7 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
                     }}
                     onClick={() => !excluded && toggleMember(m.id)}>
                     <span className="member-dot" style={{ background: m.color }} />
-                    {m.name}{!includePayer && m.id === payerId && <span style={{ fontSize: '0.65rem', opacity: 0.5, marginLeft: 2 }}>{t('exp.payerTag')}</span>}
+                    {m.name}{excluded && <span style={{ fontSize: '0.65rem', opacity: 0.5, marginLeft: 2 }}>{t('exp.payerTag')}</span>}
                   </span>
                 );
               })}
@@ -1726,8 +1782,8 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
                     <span className="member-dot" style={{ background: m?.color }} />
                     <span style={{ flex: 1, fontWeight: 500 }}>{m?.name}</span>
                     <NumberInput step="0.01" min="0" placeholder="0.00" style={{ width: 130 }}
-                      value={exactAmounts[id] || ''}
-                      onChange={e => setExactAmounts(prev => ({ ...prev, [id]: parseFloat(e.target.value) || 0 }))} />
+                      value={exactAmounts[id] ?? ''}
+                      onChange={e => setExactAmounts(prev => ({ ...prev, [id]: e.target.value }))} />
                   </div>
                 );
               })}
@@ -1766,8 +1822,8 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
                     <span className="member-dot" style={{ background: m?.color }} />
                     <span style={{ flex: 1, fontWeight: 500 }}>{m?.name}</span>
                     <NumberInput step="0.1" min="0" max="100" placeholder="0" style={{ width: 120 }}
-                      value={percentages[id] || ''}
-                      onChange={e => setPercentages(prev => ({ ...prev, [id]: parseFloat(e.target.value) || 0 }))} />
+                      value={percentages[id] ?? ''}
+                      onChange={e => setPercentages(prev => ({ ...prev, [id]: e.target.value }))} />
                     <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginLeft: 4 }}>%</span>
                   </div>
                 );
@@ -1926,8 +1982,8 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
                   {pendingFiles.map((file, i) => (
                     <div key={i} style={{ position: 'relative', width: 72, height: 72 }}>
-                      {file.type.startsWith('image/') ? (
-                        <img src={URL.createObjectURL(file)} alt={file.name}
+                      {file.type.startsWith('image/') && pendingFileUrls[i] ? (
+                        <img src={pendingFileUrls[i]} alt={file.name}
                           style={{ width: 72, height: 72, objectFit: 'cover', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border)' }} />
                       ) : (
                         <div style={{ width: 72, height: 72, display: 'flex', alignItems: 'center', justifyContent: 'center',

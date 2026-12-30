@@ -134,7 +134,7 @@ function renderBody(body, { note, onToggleTask, taskPending, onCopyCode, copyTit
 }
 
 function NoteReader({ note, members = [], onBack, onEdit, onTogglePin, onToggleTask, taskPending = false, onDelete }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [copied, setCopied] = useState(false);
   const [codeToast, setCodeToast] = useState('');
   const [copyError, setCopyError] = useState('');
@@ -165,9 +165,9 @@ function NoteReader({ note, members = [], onBack, onEdit, onTogglePin, onToggleT
   const authorName = note.author_name || '?';
   const authorInitial = authorName.trim().slice(0, 1).toUpperCase() || '?';
   const checklist = countNoteChecklist(note.body);
-  const created = fmtNoteDate(note.created_at);
+  const created = fmtNoteDate(note.created_at, lang);
   const edited = note.updated_at && note.updated_at !== note.created_at
-    ? t('trip.editedAt', { date: fmtNoteDate(note.updated_at) }) : '';
+    ? t('trip.editedAt', { date: fmtNoteDate(note.updated_at, lang) }) : '';
 
   return (
     <div className="ns-reader">

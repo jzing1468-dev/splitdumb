@@ -46,7 +46,7 @@ function Admin() {
       if (err.status === 401 || err.status === 403) {
         setAuthUser(null);
       } else {
-        setError(err.message || 'Failed to load groups');
+        setError(err.message || t('common.loadFailed'));
       }
     } finally {
       setLoading(false);
@@ -100,7 +100,7 @@ function Admin() {
       setShowCreate(false);
       setFilterTab('active');
     } catch (err) {
-      setError(err.message || 'Failed to create group');
+      setError(err.message || t('common.actionFailed'));
     } finally {
       setCreating(false);
     }
@@ -114,7 +114,7 @@ function Admin() {
       if (updated) replaceGroup(updated);
     } catch (err) {
       if (err.status === 401 || err.status === 403) setAuthUser(null);
-      else setError(err.message || 'Action failed');
+      else setError(err.message || t('common.actionFailed'));
     } finally {
       setBusyCode(null);
     }
@@ -251,8 +251,8 @@ function Admin() {
                   value={newCurrencyMode}
                   onChange={e => setNewCurrencyMode(e.target.value)}
                 >
-                  <option value="fixed">{t('admin.currencyModeFixed')}</option>
-                  <option value="variable">{t('admin.currencyModeVariable')}</option>
+                  <option value="fixed">{t('home.currencyModeFixed')}</option>
+                  <option value="variable">{t('home.currencyModeVariable')}</option>
                 </select>
               </div>
               <div className="form-group">
@@ -358,11 +358,11 @@ function Admin() {
                   )}
                 </div>
 
-                {(!g.invite_enabled || g.roster_locked || g.default_lang === 'zh' || (g.base_currency && g.base_currency !== 'USD') || g.currency_mode === 'variable') && (
+                {(!g.invite_enabled || g.roster_locked || g.default_lang === 'en' || (g.base_currency && g.base_currency !== 'USD') || g.currency_mode === 'variable') && (
                   <div className="admin-group-flags">
                     {g.base_currency && g.base_currency !== 'USD' && <span className="admin-badge">{g.base_currency}</span>}
                     {g.currency_mode === 'variable' && <span className="admin-badge">{t('admin.currencyModeVariable')}</span>}
-                    {g.default_lang === 'zh' && <span className="admin-badge">中文</span>}
+                    {g.default_lang === 'en' && <span className="admin-badge">EN</span>}
                     {!g.invite_enabled && <span className="admin-badge">{t('admin.invitesPaused')}</span>}
                     {g.roster_locked && <span className="admin-badge">{t('admin.rosterLocked')}</span>}
                   </div>
@@ -522,7 +522,7 @@ function Admin() {
                     managedGroup.is_archived ? api.reopenGroup(managedGroup.code) : api.archiveGroup(managedGroup.code)
                   )}
                 >
-                  {managedGroup.is_archived ? t('admin.reopen90') : t('admin.archiveNow')}
+                  {managedGroup.is_archived ? (managedGroup.retention_mode === 'evergreen' ? t('admin.reopenEvergreen') : t('admin.reopen90')) : t('admin.archiveNow')}
                 </button>
               </div>
 
@@ -614,7 +614,7 @@ function Admin() {
                         setGroups(prev => prev.filter(g => g.code !== managedGroup.code));
                         setManagingCode(null);
                       } catch (err) {
-                        setError(err.message || 'Failed to delete group');
+                        setError(err.message || t('common.deleteFailed'));
                       } finally {
                         setBusyCode(null);
                       }

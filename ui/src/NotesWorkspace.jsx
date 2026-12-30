@@ -30,6 +30,7 @@ import NotesIndex from './NotesIndex';
 import NoteReader from './NoteReader';
 import NoteEditor from './NoteEditor';
 import { searchNotes, sortNotes, toggleNoteTaskLine } from './noteSearch';
+import { copyText } from './clipboard';
 import { useI18n } from './i18n';
 
 function NotesWorkspace({ ref, active = false, notes = [], members = [], actor, adapter, onRefresh, onCountChange, onEscapeBottom, onCloseRequest }) {
@@ -216,7 +217,7 @@ function NotesWorkspace({ ref, active = false, notes = [], members = [], actor, 
         setOverlay(prev => ({ ...prev, [String(err.note.id)]: err.note }));
         setConflict(err.note);
       } else {
-        setError((err && err.message) || 'Save failed');
+        setError((err && err.message) || t('common.saveFailed'));
       }
     } finally {
       savingRef.current = false;
@@ -237,10 +238,9 @@ function NotesWorkspace({ ref, active = false, notes = [], members = [], actor, 
   const keepMine = async () => {
     const id = selectedId;
     const draft = drafts[id] || { title: '', body: '' };
-    try {
-      await navigator.clipboard.writeText(`${draft.title ? draft.title + '\n\n' : ''}${draft.body}`);
-    } catch (err) {
-      setError('Copy failed — your text is still here in the editor.');
+    const ok = await copyText(`${draft.title ? draft.title + '\n\n' : ''}${draft.body}`);
+    if (!ok) {
+      setError(t('trip.copyFailed'));
       return;
     }
     discardDraft(id);
@@ -260,7 +260,7 @@ function NotesWorkspace({ ref, active = false, notes = [], members = [], actor, 
         setOverlay(prev => ({ ...prev, [String(err.note.id)]: err.note }));
         setError(t('trip.concurrentUpdateNotice'));
       } else {
-        setError((err && err.message) || 'Could not update the pin');
+        setError((err && err.message) || t('common.actionFailed'));
       }
     }
   };
@@ -282,7 +282,7 @@ function NotesWorkspace({ ref, active = false, notes = [], members = [], actor, 
         setOverlay(prev => ({ ...prev, [String(err.note.id)]: err.note }));
         setError(t('trip.concurrentUpdateNotice'));
       } else {
-        setError((err && err.message) || 'Save failed');
+        setError((err && err.message) || t('common.saveFailed'));
       }
     } finally {
       taskSavingRef.current = false;
@@ -306,7 +306,7 @@ function NotesWorkspace({ ref, active = false, notes = [], members = [], actor, 
         if (String(selectedId) === String(note.id)) { setSelectedId(null); setView('index'); }
         if (onRefresh) onRefresh();
       } catch (err) {
-        setError((err && err.message) || 'Delete failed');
+        setError((err && err.message) || t('common.deleteFailed'));
       }
     },
   });

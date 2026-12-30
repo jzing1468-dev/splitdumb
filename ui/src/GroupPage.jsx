@@ -134,9 +134,21 @@ function describeAuditEntry(entry, members, baseCurrency = DEFAULT_CURRENCY, t =
       subDetails.push(t('settle.settledAs', { amount: formatMoney(ch.settled_amount, ch.settled_currency), rate: ch.exchange_rate || '' }));
     }
     if (ch.previous_status && ch.status && ch.previous_status !== ch.status) {
-      subDetails.push(t('gp.auditStatusChange', { from: strVal(ch.previous_status), to: strVal(ch.status) }));
+      const statusLabel = (s) => {
+        const sv = strVal(s);
+        return sv === 'pending' ? t('gp.settleStatusPending')
+          : sv === 'confirmed' ? t('gp.settleStatusConfirmed')
+            : sv === 'disputed' ? t('gp.settleStatusDisputed')
+              : sv;
+      };
+      subDetails.push(t('gp.auditStatusChange', { from: statusLabel(ch.previous_status), to: statusLabel(ch.status) }));
     } else if (action === 'delete' && ch.previous_status) {
-      subDetails.push(t('gp.auditWasStatus', { status: strVal(ch.previous_status) }));
+      const sv = strVal(ch.previous_status);
+      const lbl = sv === 'pending' ? t('gp.settleStatusPending')
+        : sv === 'confirmed' ? t('gp.settleStatusConfirmed')
+          : sv === 'disputed' ? t('gp.settleStatusDisputed')
+            : sv;
+      subDetails.push(t('gp.auditWasStatus', { status: lbl }));
     }
   } else if (type === 'settlement_attachment') {
     primaryDetail = ch.filename ? strVal(ch.filename) : '';
@@ -188,8 +200,16 @@ function describeAuditEntry(entry, members, baseCurrency = DEFAULT_CURRENCY, t =
       meta.push(`${formatMoney(ch.original_amount, ch.currency)}${ch.exchange_rate ? ` @ ${ch.exchange_rate}` : ''}`);
     }
     if (ch.date) meta.push(strVal(ch.date));
-    if (ch.split_type) meta.push(strVal(ch.split_type));
-    if (ch.category) meta.push(strVal(ch.category));
+    if (ch.split_type) {
+      const stKey = `split.${strVal(ch.split_type)}`;
+      const stLbl = t(stKey);
+      meta.push(stLbl === stKey ? strVal(ch.split_type) : stLbl);
+    }
+    if (ch.category) {
+      const catKey = `cat.${strVal(ch.category)}`;
+      const catLbl = t(catKey);
+      meta.push(catLbl === catKey ? strVal(ch.category) : catLbl);
+    }
     if (meta.length > 0) subDetails.push(meta.join(' · '));
 
     if (ch.splits && typeof ch.splits === 'object' && !Array.isArray(ch.splits)) {
@@ -206,13 +226,14 @@ function describeAuditEntry(entry, members, baseCurrency = DEFAULT_CURRENCY, t =
     else if (action === 'expenses_undone') { badgeText = t('gp.auditExpensesUndone'); badgeKind = 'unconfirmed'; summary = t('gp.auditSumExpensesUndone'); }
     if (ch.name) {
       primaryDetail = strVal(ch.name);
+      const fieldLabel = (k) => (k === 'venmo_link' ? 'Venmo' : k === 'zelle_handle' ? 'Zelle' : k === 'name' ? t('gp.nameLabel') : k);
       const otherKeys = Object.keys(ch).filter(k => k !== 'name' && k !== 'group_code' && action !== 'expenses_done' && action !== 'expenses_undone');
-      if (otherKeys.length > 0) subDetails.push(t('gp.auditUpdatedFields', { fields: otherKeys.join(', ') }));
+      if (otherKeys.length > 0) subDetails.push(t('gp.auditUpdatedFields', { fields: otherKeys.map(fieldLabel).join(', ') }));
     } else {
       primaryDetail = Object.keys(ch).filter(k => k !== 'group_code').join(', ');
     }
     if (action === 'delete' && ch.balance != null) {
-      subDetails.push(`${t('gp.auditBalance', { amount: fmtMoney(ch.balance) })}${ch.force ? ' (forced)' : ''}`);
+      subDetails.push(`${t('gp.auditBalance', { amount: fmtMoney(ch.balance) })}${ch.force ? t('gp.auditForced') : ''}`);
     }
   } else if (type === 'subgroup') {
     if (action === 'create') { badgeText = t('gp.auditAdded'); badgeKind = 'create'; summary = t('gp.auditSumSgCreated'); }
@@ -227,7 +248,7 @@ function describeAuditEntry(entry, members, baseCurrency = DEFAULT_CURRENCY, t =
   } else if (type === 'group') {
     badgeText = action;
     badgeKind = action === 'delete' ? 'delete' : action === 'create' ? 'create' : 'update';
-    summary = `${action} group`;
+    summary = t('gp.auditGroupAction', { action });
     if (ch.name) primaryDetail = `${strVal(ch.name)}${ch.code ? ` (${strVal(ch.code)})` : ''}`;
     else {
       const kv = Object.entries(ch).map(([k, v]) => `${k}: ${strVal(v)}`);
@@ -343,7 +364,7 @@ function GroupPage({
   const [showReadinessPanel, setShowReadinessPanel] = useState(false);
   const [togglingDoneId, setTogglingDoneId] = useState(null);
   const [doneExpensePrompt, setDoneExpensePrompt] = useState(null);
-  const askConfirm = (title, message, action, confirmLabel = 'Confirm', opts = {}) =>
+  const askConfirm = (title, message, action, confirmLabel = t('common.confirm'), opts = {}) =>
     setConfirmDialog({
       title,
       message,
@@ -610,7 +631,7 @@ function GroupPage({
     const categories = Object.entries(byCat)
       .map(([key, total]) => ({
         key,
-        label: CATEGORY_MAP[key]?.label || 'Other',
+        label: CATEGORY_MAP[key]?.label || t('cat.uncategorized'),
         color: CATEGORY_MAP[key]?.color || 'var(--text-muted)',
         total,
         pct: totalSpent > 0 ? (total / totalSpent) * 100 : 0,
@@ -680,7 +701,7 @@ function GroupPage({
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } else {
-      window.prompt('Copy invite link:', resolvedShareUrl);
+      window.prompt(t('gp.copyInvitePrompt'), resolvedShareUrl);
     }
   };
 
@@ -1348,6 +1369,15 @@ function GroupPage({
                     <span>{t('nav.home')}</span>
                   </button>
                 )}
+                {adapter.editMember && actor && (
+                  <button
+                    type="button"
+                    className="shell-more-item"
+                    onClick={() => { setShowMoreMenu(false); setShowProfileEdit(true); }}
+                  >
+                    <span>{t('gp.editMyProfile')}</span>
+                  </button>
+                )}
                 {adapter.updateGroup && (
                   <button
                     type="button"
@@ -1367,7 +1397,7 @@ function GroupPage({
                     <span>{t('gp.accessBtn')}</span>
                   </button>
                 )}
-                {features.admin && isAdmin && (
+                {features.admin && isAdmin && group?.can_delete !== false && (
                   <>
                     <div className="shell-more-divider" />
                     <button
@@ -1378,7 +1408,7 @@ function GroupPage({
                         askConfirm(t('admin.deleteGroup'), t('gp.deleteConfirmMsg', { name: group?.name }), async () => {
                           try { await adapter.deleteGroup(); if (onLeave) onLeave(); }
                           catch (err) { setError(err.message); }
-                        }, t('admin.deleteGroup'));
+                        }, t('admin.deleteGroup'), { destructive: true, showTrash: true });
                       }}
                     >
                       {t('admin.deleteGroup')}
@@ -1414,7 +1444,7 @@ function GroupPage({
                 finally { setAccessBusy(false); }
               }}
             >
-              {t('admin.reopen90')}
+              {group?.retention_mode === 'evergreen' ? t('admin.reopenEvergreen') : t('admin.reopen90')}
             </button>
           )}
         </div>
@@ -1456,10 +1486,18 @@ function GroupPage({
           chipLabel = t('gp.readinessUpdatedCollecting', { done: doneCount, total: totalTracked });
         }
 
+        const hasOpenAlerts = (pendingSettlements.length + disputedSettlements.length) > 0;
+        const isSquareNoAlerts = Math.abs(actorBal) < 0.005 && !hasOpenAlerts;
         const handleSettleClick = () => {
-          if (adapter?.addSettlement) setShowAddSettlement(true);
-          else setTab('debts');
+          if (actorBal > 0.005 || (Math.abs(actorBal) < 0.005 && hasOpenAlerts)) {
+            setTab('debts');
+          } else if (adapter?.addSettlement) {
+            setShowAddSettlement(true);
+          } else {
+            setTab('debts');
+          }
         };
+        const settleCtaLabel = isSquareNoAlerts ? t('gp.recordPayment') : t('gp.settleUp');
         const balStr = fmtSigned(actorBal);
         const balSizeClass =
           balStr.length >= 16 ? 'is-xs'
@@ -1496,7 +1534,7 @@ function GroupPage({
                     className={Math.abs(actorBal) < 0.005 ? 'shell-seg-settle is-secondary' : 'shell-seg-settle'}
                     onClick={handleSettleClick}
                   >
-                    {t('gp.settleUp')}
+                    {settleCtaLabel}
                   </button>
                 </div>
               ) : (
@@ -1505,7 +1543,7 @@ function GroupPage({
                   className={`btn btn-sm shell-settle-solo ${Math.abs(actorBal) < 0.005 ? 'btn-secondary' : 'btn-primary'}`}
                   onClick={handleSettleClick}
                 >
-                  {t('gp.settleUp')}
+                  {settleCtaLabel}
                 </button>
               )}
             </div>
@@ -1661,7 +1699,7 @@ function GroupPage({
                 value={qaDesc}
                 onFocus={() => setQaExpanded(true)}
                 onChange={e => { setQaDesc(e.target.value); if (qaError) setQaError(''); }}
-                maxLength={100}
+                maxLength={200}
               />
               <input
                 className="shell-qa-amt"
@@ -2012,7 +2050,7 @@ function GroupPage({
                                       <div key={mid} className="expense-detail-row">
                                         <span className="expense-detail-name">
                                           <span className="member-dot" style={{ background: member?.color || '#999' }} />
-                                          {member?.name || 'Unknown'}
+                                          {member?.name || t('gp.unknownMember')}
                                         </span>
                                         <span className="expense-detail-share">×{String(w)}</span>
                                       </div>
@@ -3112,7 +3150,11 @@ function GroupPage({
                   display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.78rem',
                 }}>
                   <span style={{ fontWeight: 700, color: 'var(--text)' }}>{t('gp.peopleSection', { count: members?.length || 0 })}</span>
-                  <span style={{ color: 'var(--text-muted)', fontSize: '0.72rem' }}>{t('gp.peopleEditHint')}</span>
+                  {adapter?.editMember && (
+                    <span style={{ color: 'var(--text-muted)', fontSize: '0.72rem' }}>
+                      {rosterLocked && !isAdmin ? t('gp.peopleEditHintLocked') : t('gp.peopleEditHint')}
+                    </span>
+                  )}
                 </div>
                 {(members || []).map((m, idx) => {
                   const bal = balances?.[m.id]?.balance || 0;
@@ -3188,28 +3230,38 @@ function GroupPage({
                           }}
                         >
                           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 8 }}>
-                            <input
-                              className="form-input"
-                              style={{ padding: '7px 10px', fontSize: '0.82rem' }}
-                              placeholder={t('gp.memberNamePh')}
-                              value={memberEditDraft.name}
-                              onChange={e => setMemberEditDraft(d => ({ ...d, name: e.target.value }))}
-                              maxLength={30}
-                            />
-                            <input
-                              className="form-input"
-                              style={{ padding: '7px 10px', fontSize: '0.82rem' }}
-                              placeholder={t('gp.venmoPh')}
-                              value={memberEditDraft.venmo_link}
-                              onChange={e => setMemberEditDraft(d => ({ ...d, venmo_link: e.target.value }))}
-                            />
-                            <input
-                              className="form-input"
-                              style={{ padding: '7px 10px', fontSize: '0.82rem' }}
-                              placeholder={t('gp.zellePh')}
-                              value={memberEditDraft.zelle_handle}
-                              onChange={e => setMemberEditDraft(d => ({ ...d, zelle_handle: e.target.value }))}
-                            />
+                            <label style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                              <span className="form-label" style={{ margin: 0, fontSize: '0.7rem' }}>{t('gp.nameLabel')}</span>
+                              <input
+                                className="form-input"
+                                style={{ padding: '7px 10px', fontSize: '0.82rem' }}
+                                placeholder={t('gp.memberNamePh')}
+                                value={memberEditDraft.name}
+                                onChange={e => setMemberEditDraft(d => ({ ...d, name: e.target.value }))}
+                                maxLength={30}
+                              />
+                            </label>
+                            <label style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                              <span className="form-label" style={{ margin: 0, fontSize: '0.7rem' }}>{t('gp.venmoLabel')}</span>
+                              <input
+                                className="form-input"
+                                style={{ padding: '7px 10px', fontSize: '0.82rem' }}
+                                placeholder={t('gp.venmoPh')}
+                                value={memberEditDraft.venmo_link}
+                                onChange={e => setMemberEditDraft(d => ({ ...d, venmo_link: e.target.value }))}
+                              />
+                            </label>
+                            <label style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                              <span className="form-label" style={{ margin: 0, fontSize: '0.7rem' }}>{t('gp.zelleLabel')}</span>
+                              <input
+                                className="form-input"
+                                style={{ padding: '7px 10px', fontSize: '0.82rem' }}
+                                placeholder={t('gp.zellePh')}
+                                value={memberEditDraft.zelle_handle}
+                                onChange={e => setMemberEditDraft(d => ({ ...d, zelle_handle: e.target.value }))}
+                                maxLength={100}
+                              />
+                            </label>
                           </div>
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginTop: 2 }}>
                             {adapter?.removeMember && (!rosterLocked || isAdmin) ? (
@@ -3612,15 +3664,15 @@ function GroupPage({
         <div className="modal-backdrop" onClick={() => setShowSubgroupModal(false)}>
           <div className="modal" onClick={e => e.stopPropagation()} style={{ maxWidth: 460 }}>
             <div className="modal-header">
-              <h2 className="modal-title">{editingSubgroup ? 'Edit Subgroup' : 'New Subgroup'}</h2>
+              <h2 className="modal-title">{editingSubgroup ? t('gp.subgroupModalEdit') : t('gp.subgroupModalNew')}</h2>
               <button className="modal-close" onClick={() => setShowSubgroupModal(false)} aria-label={t('common.close')}><CloseIcon size={16} /></button>
             </div>
             {sgError && <div className="error" style={{ marginBottom: 12 }}>{sgError}</div>}
             <form onSubmit={async (ev) => {
               ev.preventDefault();
               setSgError('');
-              if (!sgLabel.trim()) { setSgError('Label is required'); return; }
-              if (sgMembers.length === 0) { setSgError('Select at least one member'); return; }
+              if (!sgLabel.trim()) { setSgError(t('gp.subgroupErrLabel')); return; }
+              if (sgMembers.length === 0) { setSgError(t('gp.subgroupErrMembers')); return; }
               setSgSaving(true);
               try {
                 const payload = { label: sgLabel.trim(), member_ids: sgMembers, head_ids: sgHeads };
@@ -3672,7 +3724,7 @@ function GroupPage({
                     );
                   })}
                 </div>
-                {adapter?.addMember && (
+                {adapter?.addMember && (!rosterLocked || isAdmin) && (
                   <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
                     <input
                       className="form-input"
@@ -3917,7 +3969,7 @@ function GroupPage({
                     finally { setAccessBusy(false); }
                   }}
                 >
-                  {group?.is_archived ? t('admin.reopen90') : t('admin.archiveNow')}
+                  {group?.is_archived ? (group?.retention_mode === 'evergreen' ? t('admin.reopenEvergreen') : t('admin.reopen90')) : t('admin.archiveNow')}
                 </button>
               </div>
 

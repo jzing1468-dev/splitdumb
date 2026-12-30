@@ -30,6 +30,8 @@ test('ESM source and barrel export the same validators (dual format)', async () 
 test('stay: subsets valid, empty no-op valid, bad URL/datetime/timezone rejected', () => {
   assert.equal(cjs.validateStay({}), null);
   assert.equal(cjs.validateStay({ title: 'Cabin', checkin_at: '2026-11-20 15:00', checkout_at: '2026-11-22', timezone: 'Europe/Paris', listing_url: 'https://x.example/l' }), null);
+  assert.equal(cjs.validateStay({ listing_url: 'HTTPS://x.example/upper' }), null);
+  assert.equal(cjs.validateStay({ listing_url: 'https://x.example/' + 'a'.repeat(500) }) !== null, true);
   assert.equal(cjs.validateStay({ listing_url: 'javascript:alert(1)' }) !== null, true);
   assert.equal(cjs.validateStay({ checkin_at: 'tomorrow' }) !== null, true);
   assert.equal(cjs.validateStay({ timezone: 'Not/AZone' }) !== null, true);

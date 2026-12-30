@@ -8,7 +8,7 @@ import { displayTitle, extractNotePreview, countNoteChecklist } from './noteSear
 import { useI18n } from './i18n';
 import { PinIcon, CheckSquareIcon, SearchIcon, CloseIcon, ArrowUpDownIcon, FileTextIcon } from './Icons';
 
-function NoteRow({ note, members, onOpen, onTogglePin, t }) {
+function NoteRow({ note, members, onOpen, onTogglePin, t, lang }) {
   const preview = extractNotePreview(note);
   const checklist = countNoteChecklist(note.body);
   const authorColor = members.find(m => String(m.id) === String(note.author_member_id))?.color || '#64748b';
@@ -31,7 +31,7 @@ function NoteRow({ note, members, onOpen, onTogglePin, t }) {
           <span className="ns-avatar-sm" style={{ background: authorColor }} aria-hidden="true">{authorInitial}</span>
           <span>{authorName}</span>
           <span aria-hidden="true">·</span>
-          <span>{fmtNoteDate(note.updated_at || note.created_at)}</span>
+          <span>{fmtNoteDate(note.updated_at || note.created_at, lang)}</span>
           {checklist.total > 0 && (
             <span className={`ns-check-pill${checklist.done === checklist.total ? ' is-complete' : ''}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
               <CheckSquareIcon size={11} />
@@ -73,7 +73,7 @@ function NotesIndex({
   onTogglePin,
   searchRef,
 }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [quickText, setQuickText] = useState('');
   const [quickSaving, setQuickSaving] = useState(false);
   const [quickError, setQuickError] = useState('');
@@ -209,7 +209,7 @@ function NotesIndex({
             <>
               <div className="ns-section-label">{t('trip.pinnedSection')}</div>
               {pinnedRows.map(n => (
-                <NoteRow key={n.id} note={n} members={members} onOpen={onOpen} onTogglePin={onTogglePin} t={t} />
+                <NoteRow key={n.id} note={n} members={members} onOpen={onOpen} onTogglePin={onTogglePin} t={t} lang={lang} />
               ))}
             </>
           )}
@@ -217,7 +217,7 @@ function NotesIndex({
             <>
               {pinnedRows.length > 0 && <div className="ns-section-label">{t('trip.allNotesSection')}</div>}
               {rows.map(n => (
-                <NoteRow key={n.id} note={n} members={members} onOpen={onOpen} onTogglePin={onTogglePin} t={t} />
+                <NoteRow key={n.id} note={n} members={members} onOpen={onOpen} onTogglePin={onTogglePin} t={t} lang={lang} />
               ))}
             </>
           )}

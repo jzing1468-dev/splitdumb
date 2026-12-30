@@ -138,7 +138,7 @@ await test('Trip subtab indicators reflect empty, populated, all-null stay, and 
   assert(badgeText('lists') === '3', `Expected lists badge 3 after creating list, got ${badgeText('lists')}`);
 
   await click('Arrivals');
-  await click('＋ Add');
+  await click('+ Add');
   await setInput('#ns-plan-arrival-place', 'Train Station');
   await click('Save plan');
   await tick();

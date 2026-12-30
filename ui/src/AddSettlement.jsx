@@ -3,7 +3,7 @@ import { CURRENCIES, DEFAULT_CURRENCY, formatMoney, getCurrencySymbol } from '@s
 import NumberInput from './NumberInput';
 import { useI18n } from './i18n';
 import { copyText } from './clipboard';
-import { CloseIcon, RefreshIcon, AlertTriangleIcon, CheckIcon } from './Icons';
+import { CloseIcon, RefreshIcon, AlertTriangleIcon, CheckIcon, PaperclipIcon } from './Icons';
 
 /**
  * Shared AddSettlement — pure React, receives data and callbacks as props.
@@ -18,9 +18,17 @@ import { CloseIcon, RefreshIcon, AlertTriangleIcon, CheckIcon } from './Icons';
  */
 function AddSettlement({ members, debts, balances = null, baseCurrency = DEFAULT_CURRENCY, currencyMode = 'fixed', initialConvertCurrency = null, initialConvertRate = '', adapter, actor, onClose, onSaved }) {
   const { t } = useI18n();
-  const initialFromId = actor?.id || debts[0]?.from?.id || members?.[0]?.id || '';
-  const initialDebt = debts.find(d => d.from.id === initialFromId);
-  const initialToId = initialDebt?.to?.id
+  const actorOutgoing = actor?.id ? debts.find(d => d.from.id === actor.id) : null;
+  const actorIncoming = !actorOutgoing && actor?.id ? debts.find(d => d.to.id === actor.id) : null;
+  const initialFromId = actorOutgoing?.from?.id
+    || actorIncoming?.from?.id
+    || debts[0]?.from?.id
+    || actor?.id
+    || members?.[0]?.id
+    || '';
+  const initialToId = actorOutgoing?.to?.id
+    || actorIncoming?.to?.id
+    || debts.find(d => d.from.id === initialFromId)?.to?.id
     || debts.find(d => d.to.id !== initialFromId)?.to?.id
     || members?.find(m => m.id !== initialFromId)?.id
     || '';
@@ -35,6 +43,7 @@ function AddSettlement({ members, debts, balances = null, baseCurrency = DEFAULT
   const [fromId, setFromId] = useState(initialFromId);
   const [toId, setToId] = useState(initialToId);
   const [amount, setAmount] = useState(initialAmount);
+  const [proofFile, setProofFile] = useState(null);
   const [saving, setSaving] = useState(false);
   const [copiedZelle, setCopiedZelle] = useState(false);
   const [error, setError] = useState('');
@@ -120,11 +129,11 @@ function AddSettlement({ members, debts, balances = null, baseCurrency = DEFAULT
   const handleToChange = (tid) => {
     setToId(tid);
     setCopiedZelle(false);
-    if (!fromId || !tid) return;
+    if (!fromId || !tid) { setAmount(''); return; }
     const pairSum = debts
       .filter(d => d.from.id === fromId && d.to.id === tid)
       .reduce((sum, d) => sum + d.amount, 0);
-    if (pairSum > 0) setAmount(pairSum.toString());
+    setAmount(pairSum > 0 ? pairSum.toString() : '');
   };
 
   const handleSubmit = async (e) => {
@@ -145,7 +154,14 @@ function AddSettlement({ members, debts, balances = null, baseCurrency = DEFAULT
         payload.exchange_rate = parsedRate;
         payload.settled_amount = Math.round(amt * parsedRate * 100) / 100;
       }
-      await adapter.addSettlement(payload);
+      const created = await adapter.addSettlement(payload);
+      if (proofFile && created?.id && adapter?.uploadSettlementAttachment) {
+        try {
+          await adapter.uploadSettlementAttachment(created.id, proofFile);
+        } catch (uerr) {
+          console.error('Settlement proof upload failed:', uerr);
+        }
+      }
       onSaved();
     } catch (err) {
       setError(err.message);
@@ -166,9 +182,19 @@ function AddSettlement({ members, debts, balances = null, baseCurrency = DEFAULT
     if (!payee || payeeBalance === null) return '';
     const amt = parseFloat(amount);
     if (!amt || amt <= 0) return '';
+    if (payeeBalance < -0.005) {
+      const balStr = formatMoney(payeeBalance, baseCurrency);
+      const overpay = formatMoney(amt + Math.abs(payeeBalance), baseCurrency);
+      return t('settle.payeeOwesWarn', {
+        name: payee.name,
+        balance: balStr,
+        amount: formatMoney(amt, baseCurrency),
+        overpay,
+      });
+    }
     if (payeeBalance <= 0.005) {
       const balStr = formatMoney(payeeBalance, baseCurrency);
-      const overpay = formatMoney(amt + Math.abs(Math.min(0, payeeBalance)), baseCurrency);
+      const overpay = formatMoney(amt, baseCurrency);
       return t('settle.alreadySettledWarn', {
         name: payee.name,
         balance: balStr,
@@ -267,7 +293,7 @@ function AddSettlement({ members, debts, balances = null, baseCurrency = DEFAULT
 
           <div className="form-group">
             <label className="form-label">
-              {t('settle.amount')}{(currencyMode === 'variable' || baseCurrency !== DEFAULT_CURRENCY) ? ` (${baseCurrency})` : ''}
+              {t('settle.amount')}{(convertEnabled || currencyMode === 'variable' || baseCurrency !== DEFAULT_CURRENCY) ? ` (${baseCurrency})` : ''}
             </label>
             <NumberInput step="0.01" min="0.01" placeholder="0.00"
               value={amount} onChange={e => setAmount(e.target.value)} />
@@ -353,6 +379,37 @@ function AddSettlement({ members, debts, balances = null, baseCurrency = DEFAULT
                   )}
                 </div>
               )}
+            </div>
+          )}
+
+          {Boolean(adapter?.uploadSettlementAttachment) && (
+            <div className="form-group">
+              <label className="form-label">{t('settle.uploadProofOptional')}</label>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <label className="btn btn-secondary btn-xs" style={{ width: 'auto', cursor: 'pointer', margin: 0 }}>
+                  <PaperclipIcon size={12} />
+                  <span>{proofFile ? proofFile.name : t('gp.uploadProof')}</span>
+                  <input
+                    type="file"
+                    accept="image/*,.pdf"
+                    style={{ display: 'none' }}
+                    onChange={e => {
+                      const f = e.target.files?.[0] || null;
+                      setProofFile(f);
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+                {proofFile && (
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-danger-pill"
+                    onClick={() => setProofFile(null)}
+                  >
+                    {t('common.delete')}
+                  </button>
+                )}
+              </div>
             </div>
           )}
 

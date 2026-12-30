@@ -112,7 +112,7 @@ function ImportMembersModal({ members = [], adapter, onClose, onImported }) {
         total,
       });
     } catch (err) {
-      setError(err?.message || 'Failed to extract members');
+      setError(err?.message || t('common.loadFailed'));
     } finally {
       setExtracting(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
@@ -206,7 +206,7 @@ function ImportMembersModal({ members = [], adapter, onClose, onImported }) {
       }
       if (onImported) onImported();
     } catch (err) {
-      setError(err?.message || 'Failed to add members');
+      setError(err?.message || t('common.actionFailed'));
     } finally {
       setSaving(false);
     }
@@ -257,7 +257,7 @@ function ImportMembersModal({ members = [], adapter, onClose, onImported }) {
             className="modal-close"
             onClick={onClose}
             disabled={busy}
-            aria-label="Close"
+            aria-label={t('common.close')}
           >
             <CloseIcon size={16} />
           </button>

@@ -59,7 +59,7 @@ function ListsView({ info, members = [], adapter, onInfoPatch, onRefreshInfo, as
       setNewList(null);
       onRefreshInfo?.();
     } catch (err) {
-      setError(err?.message || 'Could not create the list');
+      setError(err?.message || t('common.actionFailed'));
     } finally {
       writingRef.current = false;
       setWriting(false);
@@ -85,7 +85,7 @@ function ListsView({ info, members = [], adapter, onInfoPatch, onRefreshInfo, as
       onRefreshInfo?.();
     } catch (err) {
       if (err?.status === 409 && err.body?.list) setConflict({ kind: 'list', record: err.body.list });
-      else setError(err?.message || 'Save failed');
+      else setError(err?.message || t('common.saveFailed'));
     } finally {
       writingRef.current = false;
       setWriting(false);
@@ -112,7 +112,7 @@ function ListsView({ info, members = [], adapter, onInfoPatch, onRefreshInfo, as
         patchLists(ls => ls.filter(x => String(x.id) !== String(l.id)));
         onRefreshInfo?.();
       } catch (err) {
-        setError(err?.message || 'Delete failed');
+        setError(err?.message || t('common.deleteFailed'));
       }
     },
     t('trip.listsDeleteBtn'),
@@ -133,7 +133,7 @@ function ListsView({ info, members = [], adapter, onInfoPatch, onRefreshInfo, as
       setItemText(listId, '');
       onRefreshInfo?.();
     } catch (err) {
-      setError(err?.message || 'Could not add the item');
+      setError(err?.message || t('common.actionFailed'));
     } finally {
       writingRef.current = false;
       setWriting(false);
@@ -166,7 +166,7 @@ function ListsView({ info, members = [], adapter, onInfoPatch, onRefreshInfo, as
           : l));
         setError(t('trip.listsItemConflictNotice'));
       } else {
-        setError(err?.message || 'Could not update the item');
+        setError(err?.message || t('common.saveFailed'));
       }
     } finally {
       setPendingItems(prev => { const s = new Set(prev); s.delete(String(item.id)); return s; });
@@ -193,7 +193,7 @@ function ListsView({ info, members = [], adapter, onInfoPatch, onRefreshInfo, as
           : l));
         setError(t('trip.listsItemConflictNotice'));
       } else {
-        setError(err?.message || 'Could not update the item');
+        setError(err?.message || t('common.saveFailed'));
       }
     }
   };
@@ -210,7 +210,7 @@ function ListsView({ info, members = [], adapter, onInfoPatch, onRefreshInfo, as
           : l));
         onRefreshInfo?.();
       } catch (err) {
-        setError(err?.message || 'Delete failed');
+        setError(err?.message || t('common.deleteFailed'));
       }
     },
     t('common.delete'),
