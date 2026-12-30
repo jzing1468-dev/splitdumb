@@ -95,7 +95,7 @@ try {
   });
   await cdp('Page.enable');
   const all = [];
-  for (const [page, resultKey] of [['info-regressions', '__infoRegressionResults'], ['notes-regressions', 'notesRegressionResults'], ['group-refresh-regressions', 'groupRefreshRegressionResults'], ['itemized-regressions', 'itemizedRegressionResults'], ['tier12-regressions', 'tier12RegressionResults'], ['trip-notes-regressions', 'tripNotesRegressionResults'], ['readiness-regressions', 'readinessRegressionResults'], ['wave12-regressions', 'wave12RegressionResults']]) {
+  for (const [page, resultKey] of [['info-regressions', '__infoRegressionResults'], ['notes-regressions', 'notesRegressionResults'], ['group-refresh-regressions', 'groupRefreshRegressionResults'], ['itemized-regressions', 'itemizedRegressionResults'], ['tier12-regressions', 'tier12RegressionResults'], ['trip-notes-regressions', 'tripNotesRegressionResults'], ['readiness-regressions', 'readinessRegressionResults'], ['wave12-regressions', 'wave12RegressionResults'], ['wave3-regressions', 'wave3RegressionResults']]) {
     const loaded = new Promise(resolve => events.set('Page.loadEventFired', resolve));
     await cdp('Page.navigate', { url: `${origin}/ui/test/${page}.html` });
     await Promise.race([loaded, delay(15000).then(() => { throw new Error(`Page failed to load: ${page}`); })]);

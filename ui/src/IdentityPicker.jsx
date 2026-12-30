@@ -15,9 +15,25 @@ import { BrandMarkIcon } from './Icons';
  */
 function IdentityPicker({ members, title, onReady, onAddMember, onBack, allowJoin = true }) {
   const { t } = useI18n();
+  const [search, setSearch] = useState('');
   const [newName, setNewName] = useState('');
+  const [newNameDirty, setNewNameDirty] = useState(false);
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState('');
+
+  const trimmedSearch = search.trim();
+  const q = trimmedSearch.toLowerCase();
+  const filteredMembers = (members || []).filter(m => !q || String(m.name || '').toLowerCase().includes(q));
+  const showSearch = (members?.length || 0) > 8;
+
+  const handleSearchChange = (val) => {
+    setSearch(val);
+    if (allowJoin && !newNameDirty) {
+      const nextTrim = val.trim();
+      const hasMatch = nextTrim && (members || []).some(m => String(m.name || '').toLowerCase().includes(nextTrim.toLowerCase()));
+      setNewName(nextTrim && !hasMatch ? nextTrim : '');
+    }
+  };
 
   const selectMember = (member) => {
     onReady(member);
@@ -50,22 +66,36 @@ function IdentityPicker({ members, title, onReady, onAddMember, onBack, allowJoi
         {members?.length > 0 && (
           <div className="card" style={{ margin: '0 0 10px' }}>
             <div className="card-title">{t('identity.selectMember')}</div>
-            {members.map(m => (
-              <button key={m.id} type="button" onClick={() => selectMember(m)}
-                aria-label={`Continue as ${m.name}`}
-                style={{
-                  display: 'flex', alignItems: 'center', gap: 10, width: '100%',
-                  padding: '12px 4px', cursor: 'pointer', borderRadius: 'var(--radius-xs)',
-                  transition: 'background var(--transition)', textAlign: 'left',
-                  background: 'transparent', border: 'none', color: 'inherit', font: 'inherit',
-                }}
-                onMouseOver={e => e.currentTarget.style.background = 'var(--surface2)'}
-                onMouseOut={e => e.currentTarget.style.background = 'transparent'}>
-                <span className="member-dot" style={{ background: m.color }} />
-                <span style={{ flex: 1, fontWeight: 600 }}>{m.name}</span>
-                <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>→</span>
-              </button>
-            ))}
+            {showSearch && (
+              <input
+                type="search"
+                className="form-input"
+                placeholder={t('identity.searchPh')}
+                aria-label={t('identity.searchPh')}
+                value={search}
+                onChange={e => handleSearchChange(e.target.value)}
+                style={{ position: 'sticky', top: 0, zIndex: 2, marginBottom: 8, background: 'var(--surface)' }}
+              />
+            )}
+            <div className="identity-member-list">
+              {filteredMembers.length === 0 ? (
+                <div style={{ padding: '12px 4px', fontSize: '0.84rem', color: 'var(--text-dim)', textAlign: 'center' }}>
+                  {t('identity.noMatches')}
+                </div>
+              ) : filteredMembers.map(m => (
+                <button
+                  key={m.id}
+                  type="button"
+                  className="identity-member-btn"
+                  onClick={() => selectMember(m)}
+                  aria-label={`Continue as ${m.name}`}
+                >
+                  <span className="member-dot" style={{ background: m.color }} />
+                  <span style={{ flex: 1, fontWeight: 600 }}>{m.name}</span>
+                  <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>→</span>
+                </button>
+              ))}
+            </div>
           </div>
         )}
 
@@ -75,7 +105,7 @@ function IdentityPicker({ members, title, onReady, onAddMember, onBack, allowJoi
             <form onSubmit={addAndSelect}>
               <div className="form-group">
                 <input className="form-input" placeholder={t('identity.yourName')} value={newName}
-                  onChange={e => setNewName(e.target.value)} maxLength={30}
+                  onChange={e => { setNewName(e.target.value); setNewNameDirty(Boolean(e.target.value)); }} maxLength={30}
                   autoFocus={members?.length === 0} />
               </div>
               {error && <div className="error" style={{ margin: '0 0 10px' }}>{error}</div>}

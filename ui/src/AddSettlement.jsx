@@ -178,6 +178,40 @@ function AddSettlement({ members, debts, balances = null, baseCurrency = DEFAULT
   };
 
   const getMember = (id) => members?.find(m => m.id === id);
+  const memberBal = (id) => {
+    if (!balances || !id || !balances[id]) return null;
+    const b = Number(balances[id].balance);
+    return Number.isFinite(b) ? b : null;
+  };
+  const fromOptions = useMemo(() => {
+    const outgoingIds = new Set(debts.map(d => d.from.id));
+    const list = [...(members || [])];
+    const rank = (m) => {
+      if (outgoingIds.has(m.id)) return 0;
+      const b = memberBal(m.id);
+      if (b !== null && b < -0.005) return 1;
+      return 2;
+    };
+    return list.sort((a, b) => rank(a) - rank(b));
+  }, [members, debts, balances]);
+  const toOptions = useMemo(() => {
+    const suggestedIds = new Set(fromId ? debts.filter(d => d.from.id === fromId).map(d => d.to.id) : []);
+    const list = (members || []).filter(m => m.id !== fromId);
+    const rank = (m) => {
+      if (suggestedIds.has(m.id)) return 0;
+      const b = memberBal(m.id);
+      if (b !== null && b > 0.005) return 1;
+      return 2;
+    };
+    return list.sort((a, b) => rank(a) - rank(b));
+  }, [members, debts, balances, fromId]);
+  const formatMemberOption = (m) => {
+    const b = memberBal(m.id);
+    if (b === null || Math.abs(b) <= 0.005) return m.name;
+    return b < 0
+      ? `${m.name} (${t('settle.owesCue', { amount: formatMoney(Math.abs(b), baseCurrency) })})`
+      : `${m.name} (${t('settle.owedCue', { amount: formatMoney(b, baseCurrency) })})`;
+  };
   const payee = getMember(toId);
   const payeeBalance = useMemo(() => {
     if (!balances || !toId || !balances[toId]) return null;
@@ -241,8 +275,8 @@ function AddSettlement({ members, debts, balances = null, baseCurrency = DEFAULT
             <label className="form-label">{t('settle.from')}</label>
             <select className="form-input" value={fromId} onChange={e => handleFromChange(e.target.value)}>
               <option value="">{t('settle.whoPaid')}</option>
-              {members?.map(m => (
-                <option key={m.id} value={m.id}>{m.name}</option>
+              {fromOptions.map(m => (
+                <option key={m.id} value={m.id}>{formatMemberOption(m)}</option>
               ))}
             </select>
           </div>
@@ -251,8 +285,8 @@ function AddSettlement({ members, debts, balances = null, baseCurrency = DEFAULT
             <label className="form-label">{t('settle.to')}</label>
             <select className="form-input" value={toId} onChange={e => handleToChange(e.target.value)}>
               <option value="">{t('settle.whoReceived')}</option>
-              {members?.filter(m => m.id !== fromId).map(m => (
-                <option key={m.id} value={m.id}>{m.name}</option>
+              {toOptions.map(m => (
+                <option key={m.id} value={m.id}>{formatMemberOption(m)}</option>
               ))}
             </select>
           </div>

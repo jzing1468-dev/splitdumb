@@ -152,6 +152,7 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
     ? Number(expense.exchange_rate)
     : 1;
   const [description, setDescription] = useState(expense?.description || initialDraft?.description || '');
+  const [memberFilter, setMemberFilter] = useState('');
   const [currency, setCurrency] = useState(() => (allowCurrencySwitch && expense?.currency ? expense.currency : baseCurrency));
   const [exchangeRate, setExchangeRate] = useState(() => (allowCurrencySwitch && expense?.exchange_rate != null ? String(expense.exchange_rate) : ''));
   const [fetchingRate, setFetchingRate] = useState(false);
@@ -768,7 +769,7 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
           result[sorted[i][0]] = Math.round((result[sorted[i][0]] + dir) * 100) / 100;
         }
       }
-      return { preview: result, breakdown: null };
+      return { preview: result, breakdown: null, preTaxByMember };
     }
 
     return { preview: {}, breakdown: null };
@@ -1346,8 +1347,19 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
                 })}
               </div>
             )}
-            <div className="member-chips">
-              {members?.map(m => {
+            {(members?.length || 0) > 12 && (
+              <input
+                type="search"
+                className="form-input"
+                style={{ marginBottom: 6, padding: '6px 10px', fontSize: '0.8rem' }}
+                placeholder={t('exp.searchMembers')}
+                aria-label={t('exp.searchMembers')}
+                value={memberFilter}
+                onChange={e => setMemberFilter(e.target.value)}
+              />
+            )}
+            <div className="member-chips member-chips-scroll">
+              {members?.filter(m => !memberFilter.trim() || String(m.name || '').toLowerCase().includes(memberFilter.trim().toLowerCase())).map(m => {
                 const excluded = payers.length === 0 && !includePayer && m.id === payerId;
                 return (
                   <span key={m.id} className={`member-chip ${splitAmong.includes(m.id) ? 'selected' : ''}`}
@@ -1444,30 +1456,32 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
               <label className="form-label" style={{ fontSize: '0.74rem', marginBottom: 6 }}>
                 {t('exp.preTaxPerPerson')} <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>{t('exp.supportsPlusHint')}</span>
               </label>
-              {effectiveSplitAmong.map(id => {
-                const m = members?.find(m => m.id === id);
-                const rawVal = itemizedItems[id] || '';
-                const parsed = parseAmountExpression(rawVal);
-                const showSum = rawVal.includes('+') && Number.isFinite(parsed) && parsed > 0;
-                return (
-                  <div key={id} className="share-section" style={{ marginBottom: 6 }}>
-                    <span className="member-dot" style={{ background: m?.color }} />
-                    <span style={{ flex: 1, fontWeight: 500 }}>
-                      {m?.name}
-                      {showSum && <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginLeft: 5 }}>= {formatMoney(parsed, currency)}</span>}
-                    </span>
-                    <input
-                      type="text"
-                      inputMode="decimal"
-                      className="form-input"
-                      placeholder="0.00"
-                      style={{ width: 135, padding: '6px 10px', fontSize: '0.84rem' }}
-                      value={rawVal}
-                      onChange={e => setItemizedItems(prev => ({ ...prev, [id]: e.target.value }))}
-                    />
-                  </div>
-                );
-              })}
+              <div className={effectiveSplitAmong.length > 12 ? 'split-rows-scroll' : undefined}>
+                {effectiveSplitAmong.map(id => {
+                  const m = members?.find(m => m.id === id);
+                  const rawVal = itemizedItems[id] || '';
+                  const parsed = parseAmountExpression(rawVal);
+                  const showSum = rawVal.includes('+') && Number.isFinite(parsed) && parsed > 0;
+                  return (
+                    <div key={id} className="share-section" style={{ marginBottom: 6 }}>
+                      <span className="member-dot" style={{ background: m?.color }} />
+                      <span style={{ flex: 1, fontWeight: 500 }}>
+                        {m?.name}
+                        {showSum && <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginLeft: 5 }}>= {formatMoney(parsed, currency)}</span>}
+                      </span>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        className="form-input"
+                        placeholder="0.00"
+                        style={{ width: 135, padding: '6px 10px', fontSize: '0.84rem' }}
+                        value={rawVal}
+                        onChange={e => setItemizedItems(prev => ({ ...prev, [id]: e.target.value }))}
+                      />
+                    </div>
+                  );
+                })}
+              </div>
 
               {/* Shared pre-tax items (e.g. appetizers, pitchers) */}
               <div style={{ marginTop: 10, paddingTop: 8, borderTop: '1px solid var(--border)' }}>
@@ -1631,21 +1645,25 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
             </div>
           )}
 
-          {splitType === 'shares' && effectiveSplitAmong.map(id => {
-            const m = members?.find(m => m.id === id);
-            return (
-              <div key={id} className="share-section">
-                <span className="member-dot" style={{ background: m?.color }} />
-                <span style={{ flex: 1, fontWeight: 500 }}>{m?.name}</span>
-                <NumberInput step="1" min="1" style={{ width: 120 }}
-                  value={sharesInput[id] || '1'}
-                  onChange={e => setSharesInput(prev => ({ ...prev, [id]: e.target.value }))} />
-                <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                  {parseFloat(sharesInput[id]) === 1 ? t('exp.shareOne') : t('exp.shareMany')}
-                </span>
-              </div>
-            );
-          })}
+          {splitType === 'shares' && (
+            <div className={effectiveSplitAmong.length > 12 ? 'split-rows-scroll' : undefined}>
+              {effectiveSplitAmong.map(id => {
+                const m = members?.find(m => m.id === id);
+                return (
+                  <div key={id} className="share-section">
+                    <span className="member-dot" style={{ background: m?.color }} />
+                    <span style={{ flex: 1, fontWeight: 500 }}>{m?.name}</span>
+                    <NumberInput step="1" min="1" style={{ width: 120 }}
+                      value={sharesInput[id] || '1'}
+                      onChange={e => setSharesInput(prev => ({ ...prev, [id]: e.target.value }))} />
+                    <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                      {parseFloat(sharesInput[id]) === 1 ? t('exp.shareOne') : t('exp.shareMany')}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
 
           {splitType === 'nights' && (
             <>
@@ -1734,7 +1752,7 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
                     <table style={{ borderCollapse: 'collapse', width: '100%', fontSize: '0.76rem' }}>
                       <thead>
                         <tr style={{ background: 'var(--surface2)' }}>
-                          <th style={{ padding: '6px 10px', textAlign: 'left', fontWeight: 600 }} />
+                          <th className="nights-sticky-col" style={{ padding: '6px 10px', textAlign: 'left', fontWeight: 600 }} />
                           {dayLabels.map(d => (
                             <th key={d} style={{ padding: '4px 3px', textAlign: 'center', fontSize: '0.6rem', writingMode: 'vertical-rl', fontWeight: 500, color: 'var(--text-dim)', width: 26 }}>
                               {fmtDayLabel(d)}
@@ -1750,7 +1768,7 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
                           const count = present.filter(d => dayLabels.includes(d)).length;
                           return (
                             <tr key={id} style={{ borderTop: '1px solid var(--border)' }}>
-                              <td style={{ padding: '4px 10px', whiteSpace: 'nowrap', fontWeight: 500 }}>
+                              <td className="nights-sticky-col" style={{ padding: '4px 10px', whiteSpace: 'nowrap', fontWeight: 500 }}>
                                 <span className="member-dot" style={{ background: m?.color, display: 'inline-block', marginRight: 6 }} />{m?.name}
                               </td>
                               {dayLabels.map(d => (
@@ -1786,18 +1804,20 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
                   })}
                 </div>
               )}
-              {effectiveSplitAmong.map(id => {
-                const m = members?.find(m => m.id === id);
-                return (
-                  <div key={id} className="share-section">
-                    <span className="member-dot" style={{ background: m?.color }} />
-                    <span style={{ flex: 1, fontWeight: 500 }}>{m?.name}</span>
-                    <input type="number" inputMode="decimal" className="form-input" step="0.01" min="0" placeholder="0.00" style={{ width: 130 }}
-                      value={exactAmounts[id] ?? ''}
-                      onChange={e => setExactAmounts(prev => ({ ...prev, [id]: e.target.value }))} />
-                  </div>
-                );
-              })}
+              <div className={effectiveSplitAmong.length > 12 ? 'split-rows-scroll' : undefined}>
+                {effectiveSplitAmong.map(id => {
+                  const m = members?.find(m => m.id === id);
+                  return (
+                    <div key={id} className="share-section">
+                      <span className="member-dot" style={{ background: m?.color }} />
+                      <span style={{ flex: 1, fontWeight: 500 }}>{m?.name}</span>
+                      <input type="number" inputMode="decimal" className="form-input" step="0.01" min="0" placeholder="0.00" style={{ width: 130 }}
+                        value={exactAmounts[id] ?? ''}
+                        onChange={e => setExactAmounts(prev => ({ ...prev, [id]: e.target.value }))} />
+                    </div>
+                  );
+                })}
+              </div>
               {(() => {
                 const rawTarget = payers.length > 0
                   ? payers.reduce((s, p) => s + (parseFloat(p.amount) || 0), 0)
@@ -1826,19 +1846,21 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
 
           {splitType === 'percentage' && (
             <>
-              {effectiveSplitAmong.map(id => {
-                const m = members?.find(m => m.id === id);
-                return (
-                  <div key={id} className="share-section">
-                    <span className="member-dot" style={{ background: m?.color }} />
-                    <span style={{ flex: 1, fontWeight: 500 }}>{m?.name}</span>
-                    <NumberInput step="0.1" min="0" max="100" placeholder="0" style={{ width: 120 }}
-                      value={percentages[id] ?? ''}
-                      onChange={e => setPercentages(prev => ({ ...prev, [id]: e.target.value }))} />
-                    <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginLeft: 4 }}>%</span>
-                  </div>
-                );
-              })}
+              <div className={effectiveSplitAmong.length > 12 ? 'split-rows-scroll' : undefined}>
+                {effectiveSplitAmong.map(id => {
+                  const m = members?.find(m => m.id === id);
+                  return (
+                    <div key={id} className="share-section">
+                      <span className="member-dot" style={{ background: m?.color }} />
+                      <span style={{ flex: 1, fontWeight: 500 }}>{m?.name}</span>
+                      <NumberInput step="0.1" min="0" max="100" placeholder="0" style={{ width: 120 }}
+                        value={percentages[id] ?? ''}
+                        onChange={e => setPercentages(prev => ({ ...prev, [id]: e.target.value }))} />
+                      <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginLeft: 4 }}>%</span>
+                    </div>
+                  );
+                })}
+              </div>
               {(() => {
                 const pctSum = Math.round(effectiveSplitAmong.reduce((s, id) => s + (parseFloat(percentages[id]) || 0), 0) * 10) / 10;
                 const diff = Math.round((100 - pctSum) * 10) / 10;
@@ -1867,7 +1889,7 @@ function AddExpense({ members, subgroups = [], baseCurrency = DEFAULT_CURRENCY, 
                 {Object.entries(finalPreview).map(([id, share]) => {
                   const m = members?.find(m => m.id === id);
                   const pDays = splitType === 'nights' ? (daysInput[id] || []).filter(d => dayLabels.includes(d)).length : null;
-                  const preTax = splitType === 'itemized' ? parseAmountExpression(itemizedItems[id]) : null;
+                  const preTax = splitType === 'itemized' ? (previewAndBreakdown.preTaxByMember?.[id] || 0) : 0;
                   const headedGroups = activeHeadSubgroups.filter(sg => (sg.head_ids || []).includes(id));
                   return (
                     <div key={id} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.84rem', padding: '2px 0' }}>

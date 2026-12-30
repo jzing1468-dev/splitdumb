@@ -310,6 +310,7 @@ function GroupPage({
   const [qaAmt, setQaAmt] = useState('');
   const [qaMembers, setQaMembers] = useState(() => (members || []).map(m => m.id));
   const [qaShowPicker, setQaShowPicker] = useState(false);
+  const [qaMemberQuery, setQaMemberQuery] = useState('');
   const [qaExpanded, setQaExpanded] = useState(false);
   const [qaSaving, setQaSaving] = useState(false);
   const [qaError, setQaError] = useState('');
@@ -332,12 +333,16 @@ function GroupPage({
   const [sgLabel, setSgLabel] = useState('');
   const [sgMembers, setSgMembers] = useState([]);
   const [sgHeads, setSgHeads] = useState([]);
+  const [sgMemberQuery, setSgMemberQuery] = useState('');
+  const [sgHeadQuery, setSgHeadQuery] = useState('');
   const [sgNewMemberName, setSgNewMemberName] = useState('');
   const [sgAddingMember, setSgAddingMember] = useState(false);
   const [sgAddedMembers, setSgAddedMembers] = useState([]);
   const [sgSaving, setSgSaving] = useState(false);
   const [sgError, setSgError] = useState('');
   const [showAddSettlement, setShowAddSettlement] = useState(false);
+  const [peopleQuery, setPeopleQuery] = useState('');
+  const [peopleFilter, setPeopleFilter] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [filterCategory, setFilterCategory] = useState(null);
   const [activeFilters, setActiveFilters] = useState({ mine: false, recent30: false });
@@ -359,6 +364,8 @@ function GroupPage({
   const [confirmDialog, setConfirmDialog] = useState(null);
   const [uploadingProofId, setUploadingProofId] = useState(null);
   const [showReadinessPanel, setShowReadinessPanel] = useState(false);
+  const [readinessQuery, setReadinessQuery] = useState('');
+  const [readinessNotYetOnly, setReadinessNotYetOnly] = useState(false);
   const [togglingDoneId, setTogglingDoneId] = useState(null);
   const [doneExpensePrompt, setDoneExpensePrompt] = useState(null);
   const askConfirm = (title, message, action, confirmLabel = t('common.confirm'), opts = {}) =>
@@ -420,7 +427,11 @@ function GroupPage({
   }, [showMoreMenu]);
 
   useEffect(() => {
-    if (!showReadinessPanel) return;
+    if (!showReadinessPanel) {
+      setReadinessQuery('');
+      setReadinessNotYetOnly(false);
+      return;
+    }
     const onKeyDown = (e) => {
       if (e.key === 'Escape') setShowReadinessPanel(false);
     };
@@ -441,7 +452,12 @@ function GroupPage({
   }, [showAccessModal, confirmDialog]);
 
   useEffect(() => {
-    if (!showSubgroupModal || confirmDialog) return undefined;
+    if (!showSubgroupModal) {
+      setSgMemberQuery('');
+      setSgHeadQuery('');
+      return undefined;
+    }
+    if (confirmDialog) return undefined;
     const onKeyDown = (e) => {
       if (e.key === 'Escape' && document.querySelectorAll('[role="dialog"][aria-modal="true"]').length <= 1) {
         setShowSubgroupModal(false);
@@ -1128,11 +1144,14 @@ function GroupPage({
   const qaActiveHeads = (subgroups || []).filter(
     sg => Array.isArray(sg.head_ids) && sg.head_ids.length > 0 && (sg.member_ids || []).some(mid => qaMembers.includes(mid))
   );
+  const qaSelectedNames = qaMembers.map(id => members?.find(m => m.id === id)?.name).filter(Boolean);
   const qaSummaryLabel = qaMembers.length === (members?.length || 0)
     ? t('gp.everyoneCount', { count: qaMembers.length })
     : qaMembers.length === 0
       ? t('gp.noneSelected')
-      : qaMembers.map(id => members?.find(m => m.id === id)?.name).filter(Boolean).join(', ');
+      : qaSelectedNames.length > 3
+        ? t('gp.qaOthersCount', { names: qaSelectedNames.slice(0, 2).join(', '), count: qaSelectedNames.length - 2 })
+        : qaSelectedNames.join(', ');
 
   return (
     <div className="shell-page">
@@ -1611,6 +1630,14 @@ function GroupPage({
                   >
                     {t('gp.all')}
                   </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-xs"
+                    style={{ padding: '2px 8px', fontSize: '0.7rem', borderRadius: '999px', background: 'var(--surface2)' }}
+                    onClick={() => { setQaMembers([]); setQaShowPicker(true); if (qaError) setQaError(''); }}
+                  >
+                    {t('gp.none')}
+                  </button>
                   {(subgroups || []).map(sg => (
                     <button
                       key={sg.id}
@@ -1648,31 +1675,48 @@ function GroupPage({
                 </div>
               </div>
             )}
-            {qaShowPicker && (
-              <div className="member-chips" style={{ marginTop: 8 }}>
-                {(members || []).map(m => {
-                  const sel = qaMembers.includes(m.id);
-                  return (
-                    <span
-                      key={m.id}
-                      className={`member-chip ${sel ? 'selected' : ''}`}
-                      style={{
-                        padding: '4px 10px', fontSize: '0.76rem',
-                        background: sel ? m.color + '20' : 'var(--surface2)',
-                        borderColor: sel ? m.color : 'var(--border)',
-                      }}
-                      onClick={() => {
-                        setQaMembers(prev => prev.includes(m.id) ? prev.filter(id => id !== m.id) : [...prev, m.id]);
-                        if (qaError) setQaError('');
-                      }}
-                    >
-                      <span className="member-dot" style={{ background: m.color }} />
-                      {m.name}
-                    </span>
-                  );
-                })}
-              </div>
-            )}
+            {qaShowPicker && (() => {
+              const q = qaMemberQuery.trim().toLowerCase();
+              const qaFiltered = (members || []).filter(m => !q || String(m.name || '').toLowerCase().includes(q));
+              return (
+                <div style={{ marginTop: 8 }}>
+                  {(members?.length || 0) > 12 && (
+                    <input
+                      type="search"
+                      className="form-input"
+                      style={{ marginBottom: 6, padding: '6px 10px', fontSize: '0.78rem' }}
+                      placeholder={t('exp.searchMembers')}
+                      aria-label={t('exp.searchMembers')}
+                      value={qaMemberQuery}
+                      onChange={e => setQaMemberQuery(e.target.value)}
+                    />
+                  )}
+                  <div className="member-chips member-chips-scroll">
+                    {qaFiltered.map(m => {
+                      const sel = qaMembers.includes(m.id);
+                      return (
+                        <span
+                          key={m.id}
+                          className={`member-chip ${sel ? 'selected' : ''}`}
+                          style={{
+                            padding: '4px 10px', fontSize: '0.76rem',
+                            background: sel ? m.color + '20' : 'var(--surface2)',
+                            borderColor: sel ? m.color : 'var(--border)',
+                          }}
+                          onClick={() => {
+                            setQaMembers(prev => prev.includes(m.id) ? prev.filter(id => id !== m.id) : [...prev, m.id]);
+                            if (qaError) setQaError('');
+                          }}
+                        >
+                          <span className="member-dot" style={{ background: m.color }} />
+                          {m.name}
+                        </span>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
           </form>
 
           {/* Sub-View Tabs (Expenses | Summary | History) */}
@@ -3045,6 +3089,22 @@ function GroupPage({
               )}
 
               {/* All People — Self-Service Flexible Editor */}
+              {(() => {
+                const orderedMembers = [...(members || [])].sort((a, b) => {
+                  if (a.id === actor?.id) return -1;
+                  if (b.id === actor?.id) return 1;
+                  return 0;
+                });
+                const pq = peopleQuery.trim().toLowerCase();
+                const visiblePeople = orderedMembers.filter(m => {
+                  if (pq && !String(m.name || '').toLowerCase().includes(pq)) return false;
+                  const bal = balances?.[m.id]?.balance || 0;
+                  if (peopleFilter === 'owes') return bal < -0.005;
+                  if (peopleFilter === 'owed') return bal > 0.005;
+                  if (peopleFilter === 'no_handle') return !m.venmo_link && !m.zelle_handle;
+                  return true;
+                });
+                return (
               <div className="shell-card">
                 <div style={{
                   padding: '12px 14px', borderBottom: '1px solid var(--border)',
@@ -3057,7 +3117,43 @@ function GroupPage({
                     </span>
                   )}
                 </div>
-                {(members || []).map((m, idx) => {
+                {(members?.length || 0) > 6 && (
+                  <div style={{ padding: '10px 14px', borderBottom: '1px solid var(--border)', display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+                    <input
+                      type="search"
+                      className="form-input"
+                      style={{ flex: '1 1 160px', padding: '6px 10px', fontSize: '0.8rem' }}
+                      placeholder={t('gp.searchPeople')}
+                      aria-label={t('gp.searchPeople')}
+                      value={peopleQuery}
+                      onChange={e => setPeopleQuery(e.target.value)}
+                    />
+                    <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                      {[
+                        { key: 'all', label: t('gp.filterAll') },
+                        { key: 'owes', label: t('gp.filterOwes') },
+                        { key: 'owed', label: t('gp.filterOwed') },
+                        { key: 'no_handle', label: t('gp.filterNoHandle') },
+                      ].map(f => (
+                        <button
+                          key={f.key}
+                          type="button"
+                          className={`btn btn-xs ${peopleFilter === f.key ? 'btn-primary' : 'btn-secondary'}`}
+                          style={{ width: 'auto', borderRadius: '999px' }}
+                          aria-pressed={peopleFilter === f.key}
+                          onClick={() => setPeopleFilter(f.key)}
+                        >
+                          {f.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {visiblePeople.length === 0 ? (
+                  <div style={{ padding: '18px 14px', textAlign: 'center', fontSize: '0.82rem', color: 'var(--text-dim)' }}>
+                    {t('gp.noMatchingPeople')}
+                  </div>
+                ) : visiblePeople.map((m, idx) => {
                   const bal = balances?.[m.id]?.balance || 0;
                   const isActor = m.id === actor?.id;
                   const headLabel = coveredByHead[m.id];
@@ -3184,6 +3280,8 @@ function GroupPage({
                   );
                 })}
               </div>
+                );
+              })()}
             </div>
           )}
 
@@ -3245,6 +3343,18 @@ function GroupPage({
           .filter(m => !showPinnedYou || m.id !== actorMember.id);
         const otherDependents = readiness.coveredDependents
           .filter(d => !showPinnedYou || d.member.id !== actorMember.id);
+        const showReadinessFilters = otherTracked.length + otherDependents.length > 8;
+        const rq = readinessQuery.trim().toLowerCase();
+        const filteredTracked = otherTracked.filter(m => {
+          if (rq && !String(m.name || '').toLowerCase().includes(rq)) return false;
+          if (readinessNotYetOnly && m.expenses_done_at) return false;
+          return true;
+        });
+        const filteredDependents = otherDependents.filter(d => {
+          if (rq && !String(d.member.name || '').toLowerCase().includes(rq)) return false;
+          if (readinessNotYetOnly && (d.directlyDone || d.headDone)) return false;
+          return true;
+        });
 
         return (
           <div className="modal-backdrop" onClick={() => setShowReadinessPanel(false)}>
@@ -3348,8 +3458,37 @@ function GroupPage({
                 </div>
               )}
 
+              {showReadinessFilters && (
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginBottom: 8 }}>
+                  <input
+                    type="search"
+                    className="form-input"
+                    style={{ flex: '1 1 150px', padding: '6px 10px', fontSize: '0.8rem' }}
+                    placeholder={t('gp.searchPeople')}
+                    aria-label={t('gp.searchPeople')}
+                    value={readinessQuery}
+                    onChange={e => setReadinessQuery(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className={`btn btn-xs ${readinessNotYetOnly ? 'btn-primary' : 'btn-secondary'}`}
+                    style={{ width: 'auto', borderRadius: '999px', whiteSpace: 'nowrap' }}
+                    data-testid="readiness-not-yet-toggle"
+                    aria-pressed={readinessNotYetOnly}
+                    onClick={() => setReadinessNotYetOnly(v => !v)}
+                  >
+                    {t('gp.readinessNotYetOnly')}
+                  </button>
+                </div>
+              )}
+
               <div className="shell-readiness-list">
-                {otherTracked.map(m => {
+                {showReadinessFilters && filteredTracked.length === 0 && filteredDependents.length === 0 && (
+                  <div style={{ padding: '12px 4px', textAlign: 'center', fontSize: '0.82rem', color: 'var(--text-dim)' }}>
+                    {t('gp.noMatchingPeople')}
+                  </div>
+                )}
+                {filteredTracked.map(m => {
                   const isDone = Boolean(m.expenses_done_at);
                   const doneRel = isDone ? formatRelativeTime(parseDbTimestampMs(m.expenses_done_at), t) : '';
                   const didPay = readiness.payerMemberIds.has(m.id);
@@ -3386,7 +3525,7 @@ function GroupPage({
                   );
                 })}
 
-                {otherDependents.map(({ member: m, headNames, confirmedHeadNames, headDone, directlyDone }) => (
+                {filteredDependents.map(({ member: m, headNames, confirmedHeadNames, headDone, directlyDone }) => (
                   <div key={m.id} className="shell-readiness-row is-dependent" data-testid={`readiness-row-${m.id}`}>
                     <div className="shell-readiness-row-left">
                       <span className="member-dot" style={{ background: m.color || '#666' }} />
@@ -3571,8 +3710,19 @@ function GroupPage({
               </div>
               <div className="form-group">
                 <label className="form-label">{t('gp.subgroupMembers')}</label>
-                <div className="member-chips">
-                  {modalMembers.map(m => {
+                {modalMembers.length > 12 && (
+                  <input
+                    type="search"
+                    className="form-input"
+                    style={{ marginBottom: 6, padding: '6px 10px', fontSize: '0.78rem' }}
+                    placeholder={t('exp.searchMembers')}
+                    aria-label={t('exp.searchMembers')}
+                    value={sgMemberQuery}
+                    onChange={e => setSgMemberQuery(e.target.value)}
+                  />
+                )}
+                <div className="member-chips member-chips-scroll">
+                  {modalMembers.filter(m => !sgMemberQuery.trim() || String(m.name || '').toLowerCase().includes(sgMemberQuery.trim().toLowerCase())).map(m => {
                     const selected = sgMembers.includes(m.id);
                     return (
                       <span
@@ -3637,8 +3787,19 @@ function GroupPage({
                     </button>
                   )}
                 </div>
-                <div className="member-chips">
-                  {modalMembers.map(m => {
+                {modalMembers.length > 12 && (
+                  <input
+                    type="search"
+                    className="form-input"
+                    style={{ marginBottom: 6, padding: '6px 10px', fontSize: '0.78rem' }}
+                    placeholder={t('exp.searchMembers')}
+                    aria-label={t('exp.searchMembers')}
+                    value={sgHeadQuery}
+                    onChange={e => setSgHeadQuery(e.target.value)}
+                  />
+                )}
+                <div className="member-chips member-chips-scroll">
+                  {modalMembers.filter(m => !sgHeadQuery.trim() || String(m.name || '').toLowerCase().includes(sgHeadQuery.trim().toLowerCase())).map(m => {
                     const selected = sgHeads.includes(m.id);
                     return (
                       <span

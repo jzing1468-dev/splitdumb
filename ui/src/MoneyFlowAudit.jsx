@@ -1,20 +1,10 @@
 import { useState, useMemo, useRef, useEffect } from 'react';
 import { calculateSimplifiedDebts } from '@splitdumb/core/debts';
-import { DEFAULT_CURRENCY, getCurrencySymbol } from '@splitdumb/core/currencies';
+import { DEFAULT_CURRENCY, formatMoney, formatSignedMoney } from '@splitdumb/core/currencies';
 import { useI18n } from './i18n';
 import { BarChartIcon, FilledCheckCircleIcon } from './Icons';
 
-const ZERO_DEC = new Set(['JPY', 'KRW', 'VND', 'IDR']);
-const makeFmt = (currency = DEFAULT_CURRENCY) => (n) => {
-  const abs = Math.abs(Number(n) || 0);
-  const decimals = ZERO_DEC.has(currency) && Math.abs(abs - Math.round(abs)) < 0.005 ? 0 : 2;
-  return getCurrencySymbol(currency) + abs.toLocaleString('en-US', {
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: decimals,
-  });
-};
-const makeFmtSigned = (fmt) => (n) => (n > 0.005 ? '+' : n < -0.005 ? '−' : '') + fmt(n);
-const initials = (name) => String(name || '?').trim().slice(0, 2);
+const initialsOf = (name) => String(name || '?').trim().split(/\s+/).filter(Boolean).slice(0, 2).map(s => s[0]).join('').toUpperCase() || '?';
 
 function parsePayers(exp) {
   if (exp.payers_data) {
@@ -42,12 +32,14 @@ export default function MoneyFlowAudit({
   coveredByHead = {},
   baseCurrency = DEFAULT_CURRENCY,
 }) {
-  const fmt = useMemo(() => makeFmt(baseCurrency), [baseCurrency]);
-  const fmtSigned = useMemo(() => makeFmtSigned(fmt), [fmt]);
+  const fmt = useMemo(() => (n) => formatMoney(n, baseCurrency), [baseCurrency]);
+  const fmtSigned = useMemo(() => (n) => formatSignedMoney(n, baseCurrency), [baseCurrency]);
   const { t } = useI18n();
   const [mode, setMode] = useState('audit'); // 'audit' | 'remaining' | 'pre'
   const [selectedMemberId, setSelectedMemberId] = useState(null);
   const [selectedEdgeIdx, setSelectedEdgeIdx] = useState(null);
+  const [hoveredEdgeIdx, setHoveredEdgeIdx] = useState(null);
+  const [focusMe, setFocusMe] = useState(false);
   const [detailTab, setDetailTab] = useState('settlements'); // 'settlements' | 'paid' | 'shared'
   const wrapRef = useRef(null);
   const [containerWidth, setContainerWidth] = useState(640);
@@ -214,6 +206,23 @@ export default function MoneyFlowAudit({
     return out.filter(l => computed.memberById[l.from] && computed.memberById[l.to] && l.amount > 0.005);
   }, [mode, computed]);
 
+  const actorInLinks = Boolean(actor?.id && links.some(l => l.from === actor.id || l.to === actor.id));
+  const visibleLinks = useMemo(() => {
+    const indexed = links.map((l, origIdx) => ({ ...l, origIdx }));
+    if (focusMe && actorInLinks) {
+      return indexed.filter(l => l.from === actor.id || l.to === actor.id);
+    }
+    return indexed;
+  }, [links, focusMe, actorInLinks, actor?.id]);
+
+  const sortedMemberOptions = useMemo(() => {
+    return [...members].sort((a, b) => {
+      if (actor?.id === a.id) return -1;
+      if (actor?.id === b.id) return 1;
+      return String(a.name || '').localeCompare(String(b.name || ''));
+    });
+  }, [members, actor?.id]);
+
   // Layout SVG bipartite graph
   const layout = useMemo(() => {
     const isNarrow = containerWidth < 520;
@@ -225,7 +234,7 @@ export default function MoneyFlowAudit({
 
     const leftTotals = {};
     const rightTotals = {};
-    links.forEach(l => {
+    visibleLinks.forEach(l => {
       const w = l.amount;
       leftTotals[l.from] = (leftTotals[l.from] || 0) + w;
       rightTotals[l.to] = (rightTotals[l.to] || 0) + w;
@@ -265,11 +274,15 @@ export default function MoneyFlowAudit({
       Object.values(L.map).forEach(n => { n.y += shift; n.cursor += shift; });
     }
 
-    const sortedLinks = links
-      .map((l, origIdx) => ({ ...l, origIdx }))
+    const sortedLinks = [...visibleLinks]
       .sort((a, b) => (R.map[a.to].y - R.map[b.to].y) || (L.map[a.from].y - L.map[b.from].y));
+    const pillStops = [0.34, 0.50, 0.66];
+    const bezierPt = (p0, p1, p2, p3, u) => {
+      const mt = 1 - u;
+      return mt * mt * mt * p0 + 3 * mt * mt * u * p1 + 3 * mt * u * u * p2 + u * u * u * p3;
+    };
 
-    const renderedLinks = sortedLinks.map(l => {
+    const renderedLinks = sortedLinks.map((l, idx) => {
       const ln = L.map[l.from];
       const rn = R.map[l.to];
       const w = l.amount;
@@ -282,18 +295,21 @@ export default function MoneyFlowAudit({
       const x0 = leftX + colW;
       const x1 = rightX;
       const cx = (x0 + x1) / 2;
+      const u = sortedLinks.length > 4 ? pillStops[idx % pillStops.length] : 0.5;
+      const mx = bezierPt(x0, cx, cx, x1, u);
+      const my = bezierPt(y0, y0, y1, y1, u);
       const strokeW = Math.max(2.5, Math.min(lh, rh) * 0.86);
       return {
         ...l,
         path: `M ${x0} ${y0} C ${cx} ${y0}, ${cx} ${y1}, ${x1} ${y1}`,
-        mx: cx,
-        my: (y0 + y1) / 2,
+        mx,
+        my,
         strokeW,
       };
     });
 
     return { W, H, isNarrow, colW, leftX, rightX, L, R, renderedLinks };
-  }, [links, computed.stats, containerWidth]);
+  }, [visibleLinks, computed.stats, containerWidth]);
 
   const handleSelectMember = (id) => {
     setSelectedEdgeIdx(null);
@@ -387,6 +403,46 @@ export default function MoneyFlowAudit({
           <span className="mfa-legend-hint">{t('gp.flowTapHint')}</span>
         </div>
 
+        <div className="mfa-controls-row">
+          <select
+            className="form-input"
+            data-testid="flow-member-select"
+            aria-label={t('gp.flowInspectPlaceholder')}
+            style={{ width: 'auto', minWidth: 170, maxWidth: 280, padding: '5px 10px', fontSize: '0.78rem' }}
+            value={selectedMemberId || ''}
+            onChange={e => {
+              const val = e.target.value;
+              setSelectedEdgeIdx(null);
+              setSelectedMemberId(val || null);
+              setDetailTab('settlements');
+            }}
+          >
+            <option value="">{t('gp.flowInspectPlaceholder')}</option>
+            {sortedMemberOptions.map(m => (
+              <option key={m.id} value={m.id}>
+                {m.name}{actor?.id === m.id ? ` ${t('gp.youTag')}` : ''} ({fmtSigned(computed.stats[m.id]?.postNet || 0)})
+              </option>
+            ))}
+          </select>
+          {actorInLinks && links.length > 8 && (
+            <button
+              type="button"
+              className={`btn btn-xs ${focusMe ? 'btn-primary' : 'btn-secondary'}`}
+              style={{ width: 'auto' }}
+              data-testid="flow-focus-me"
+              aria-pressed={focusMe}
+              onClick={() => { setFocusMe(v => !v); setSelectedEdgeIdx(null); }}
+            >
+              {t('gp.flowFocusMe')}
+            </button>
+          )}
+          {baseCurrency !== DEFAULT_CURRENCY && (
+            <span style={{ marginLeft: 'auto', fontSize: '0.74rem', color: 'var(--text-muted)' }}>
+              {t('gp.flowBaseCurrencyNote', { currency: baseCurrency })}
+            </span>
+          )}
+        </div>
+
         {layout.renderedLinks.length === 0 ? (
           <div className="all-settled" style={{ padding: '22px 12px', margin: 0 }}>
             <span className="icon-badge is-round is-green"><FilledCheckCircleIcon size={24} /></span>
@@ -423,8 +479,10 @@ export default function MoneyFlowAudit({
                 else if (l.kind === 'disputed') { color = 'var(--mfa-disputed-pill)'; dash = '6 4'; opacity = dimmed ? 0.14 : 0.92; }
                 else if (l.kind === 'planned') { color = 'var(--primary)'; opacity = dimmed ? 0.12 : 0.46; }
 
-                const showPill = l.kind === 'owed' || l.kind === 'pending' || l.kind === 'disputed'
-                  || isHit || layout.renderedLinks.length <= 4;
+                const showPill = layout.renderedLinks.length > 10
+                  ? (isHit || hoveredEdgeIdx === l.origIdx)
+                  : (l.kind === 'owed' || l.kind === 'pending' || l.kind === 'disputed'
+                    || isHit || hoveredEdgeIdx === l.origIdx || layout.renderedLinks.length <= 4);
                 const hasIcon = l.kind === 'disputed' || l.kind === 'pending';
                 const tag = fmt(l.amount);
                 const pillBg = l.kind === 'owed'
@@ -450,6 +508,8 @@ export default function MoneyFlowAudit({
                       strokeDasharray={dash}
                       className="mfa-link"
                       onClick={() => handleSelectEdge(l.origIdx)}
+                      onMouseEnter={() => setHoveredEdgeIdx(l.origIdx)}
+                      onMouseLeave={() => setHoveredEdgeIdx(prev => (prev === l.origIdx ? null : prev))}
                     />
                     {showPill && !dimmed && (
                       <g style={{ pointerEvents: 'none' }}>
@@ -488,10 +548,10 @@ export default function MoneyFlowAudit({
                   const isSel = selectedMemberId === id;
                   const connected = !selectedMemberId
                     || isSel
-                    || links.some(l => (l.from === selectedMemberId && l.to === id) || (l.to === selectedMemberId && l.from === id));
+                    || visibleLinks.some(l => (l.from === selectedMemberId && l.to === id) || (l.to === selectedMemberId && l.from === id));
                   const fill = side === 'left'
                     ? (st.postNet < -0.005 ? 'var(--red)' : '#94a3b8')
-                    : (st.postNet > 0.005 ? 'var(--green)' : '#16a34a');
+                    : (st.postNet > 0.005 ? 'var(--green)' : '#94a3b8');
                   const lx = side === 'left' ? x - 7 : x + layout.colW + 7;
                   const anchor = side === 'left' ? 'end' : 'start';
                   const isActor = actor?.id === id;
@@ -509,7 +569,7 @@ export default function MoneyFlowAudit({
                     }
                     return out;
                   };
-                  const nameLabel = clipLabel(m.name);
+                  const nameLabel = (isActor ? '★ ' : '') + clipLabel(m.name);
                   const subLabel = mode === 'pre'
                     ? fmtSigned(st.preNet)
                     : isSettledNode
@@ -535,17 +595,6 @@ export default function MoneyFlowAudit({
                         stroke={isSel ? 'var(--primary)' : 'none'}
                         strokeWidth="2.5"
                       />
-                      {isActor && (
-                        <g
-                          transform={`translate(${side === 'left' ? x - 3 : x + layout.colW - 7}, ${n.y - 11}) scale(${10 / 24})`}
-                          fill="var(--amber)"
-                          stroke="var(--amber)"
-                          strokeWidth="1.5"
-                          strokeLinejoin="round"
-                        >
-                          <polygon points="12 2.5 14.9 8.4 21.4 9.3 16.7 13.9 17.8 20.4 12 17.3 6.2 20.4 7.3 13.9 2.6 9.3 9.1 8.4 12 2.5" />
-                        </g>
-                      )}
                       <text
                         x={lx}
                         y={n.y + n.h / 2 - 2}
@@ -604,7 +653,7 @@ export default function MoneyFlowAudit({
           <div className="card mfa-inspector" data-testid="flow-person-breakdown">
             <div className="mfa-inspector-head">
               <div className="mfa-inspector-title">
-                <span className="mfa-avatar" style={{ background: st.color }}>{initials(st.name)}</span>
+                <span className="mfa-avatar" style={{ background: st.color }}>{initialsOf(st.name)}</span>
                 <div>
                   <div style={{ fontWeight: 700, fontSize: '0.94rem' }}>
                     {st.name}
@@ -763,13 +812,16 @@ export default function MoneyFlowAudit({
                   <div className="mfa-empty-row">{t('gp.flowNoShared')}</div>
                 ) : (
                   st.splitsIn.map((item, idx) => {
-                    const payer = computed.memberById[item.expense.payer_id || item.expense.payerId];
+                    const payerNames = parsePayers(item.expense)
+                      .map(p => computed.memberById[p.member_id]?.name)
+                      .filter(Boolean)
+                      .join(', ');
                     return (
                       <div key={`${item.expense.id}-${idx}`} className="mfa-audit-row">
                         <div className="mfa-audit-main">
                           <div className="mfa-audit-title">{item.expense.description || t('gp.untitledExpense')}</div>
                           <div className="mfa-audit-sub">
-                            {item.expense.date || ''}{payer ? ` · ${t('gp.flowPaidBy', { name: payer.name })}` : ''}
+                            {item.expense.date || ''}{payerNames ? ` · ${t('gp.flowPaidBy', { name: payerNames })}` : ''}
                           </div>
                         </div>
                         <div className="mfa-audit-amt balance-negative">−{fmt(item.share)}</div>

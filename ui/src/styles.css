@@ -5455,3 +5455,57 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
   min-width: 0;
   flex: 1;
 }
+
+/* Wave 3: Large-group scaling helpers */
+.identity-member-list {
+  max-height: 45vh;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.identity-member-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 12px 6px;
+  cursor: pointer;
+  border-radius: var(--radius-xs);
+  transition: background var(--transition);
+  text-align: left;
+  background: transparent;
+  border: none;
+  color: inherit;
+  font: inherit;
+}
+.identity-member-btn:hover,
+.identity-member-btn:focus-visible {
+  background: var(--surface2);
+  outline: none;
+}
+.member-chips-scroll {
+  max-height: 180px;
+  overflow-y: auto;
+  padding: 2px;
+}
+.split-rows-scroll {
+  max-height: 260px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.nights-sticky-col {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--surface);
+}
+thead .nights-sticky-col {
+  background: var(--surface2);
+  z-index: 2;
+}
+.mfa-controls-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
